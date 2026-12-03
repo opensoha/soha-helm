@@ -1,0 +1,193 @@
+{{- if .Values.networkRuntime.relay.enabled }}
+{{- $r := .Values.networkRuntime.relay }}
+{{- $tlsSecret := trim (default "" $r.tls.existingSecret) }}
+{{- $ticketSecret := trim (default "" $r.ticketVerifier.existingSecret) }}
+{{- if not $tlsSecret }}
+{{- fail "networkRuntime.relay.tls.existingSecret is required when networkRuntime.relay.enabled=true" }}
+{{- end }}
+{{- if not $ticketSecret }}
+{{- fail "networkRuntime.relay.ticketVerifier.existingSecret is required when networkRuntime.relay.enabled=true" }}
+{{- end }}
+{{- $certKey := trim (default "tls.crt" $r.tls.certKey) }}
+{{- $keyKey := trim (default "tls.key" $r.tls.keyKey) }}
+{{- $ticketKey := trim (default "ticket-public.pem" $r.ticketVerifier.publicKeyKey) }}
+{{- $tlsPort := int $r.listen.tlsTcpPort }}
+{{- $udpPort := int $r.listen.udpPort }}
+{{- $healthPort := int $r.listen.healthPort }}
+{{- $enableUdp := $r.listen.enableUdp }}
+{{- $name := include "soha.networkRelayName" . }}
+{{- $imageTag := default (printf "v%s" (trimPrefix "v" .Chart.AppVersion)) $r.image.tag }}
+{{- $rate := $r.rateLimit }}
+{{- $checksumPayload := dict
+  "image" (dict "repository" $r.image.repository "tag" $imageTag)
+  "listen" (dict "tlsTcpPort" $tlsPort "udpPort" $udpPort "enableUdp" $enableUdp "healthPort" $healthPort)
+  "tls" (dict "existingSecret" $tlsSecret "certKey" $certKey "keyKey" $keyKey)
+  "ticketVerifier" (dict "existingSecret" $ticketSecret "publicKeyKey" $ticketKey)
+  "rateLimit" (dict "maxPacketsPerSecond" (int $rate.maxPacketsPerSecond) "maxBytesPerSecond" (int $rate.maxBytesPerSecond) "maxPairs" (int $rate.maxPairs))
+  "service" (dict "type" $r.service.type "tlsTcpPort" (int $r.service.tlsTcpPort) "udpPort" (int $r.service.udpPort) "annotations" (default dict $r.service.annotations))
+}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: network-relay
+    {{- include "soha.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int $r.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: network-relay
+      {{- include "soha.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ $checksumPayload | toJson | sha256sum | quote }}
+        {{- with $r.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        app.kubernetes.io/component: network-relay
+        {{- include "soha.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: network-relay
+          image: {{ printf "%s:%s" $r.image.repository $imageTag | quote }}
+          imagePullPolicy: {{ $r.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: SOHA_NETWORK_RELAY_LISTEN_TLS_TCP
+              value: {{ printf ":%d" $tlsPort | quote }}
+            {{- if $enableUdp }}
+            - name: SOHA_NETWORK_RELAY_LISTEN_UDP
+              value: {{ printf ":%d" $udpPort | quote }}
+            {{- end }}
+            - name: SOHA_NETWORK_RELAY_HEALTH_LISTEN
+              value: {{ printf ":%d" $healthPort | quote }}
+            - name: SOHA_NETWORK_RELAY_TLS_CERT_FILE
+              value: /run/secrets/soha-network-relay-tls/tls.crt
+            - name: SOHA_NETWORK_RELAY_TLS_KEY_FILE
+              value: /run/secrets/soha-network-relay-tls/tls.key
+            - name: SOHA_NETWORK_RELAY_TICKET_PUBLIC_KEY_FILE
+              value: /run/secrets/soha-network-relay-ticket/ticket-public.pem
+            - name: SOHA_NETWORK_RELAY_RATE_LIMIT_MAX_PACKETS_PER_SECOND
+              value: {{ printf "%d" (int $rate.maxPacketsPerSecond) | quote }}
+            - name: SOHA_NETWORK_RELAY_RATE_LIMIT_MAX_BYTES_PER_SECOND
+              value: {{ printf "%d" (int $rate.maxBytesPerSecond) | quote }}
+            - name: SOHA_NETWORK_RELAY_RATE_LIMIT_MAX_PAIRS
+              value: {{ printf "%d" (int $rate.maxPairs) | quote }}
+          ports:
+            - name: tls-tcp
+              containerPort: {{ $tlsPort }}
+            {{- if $enableUdp }}
+            - name: udp
+              containerPort: {{ $udpPort }}
+              protocol: UDP
+            {{- end }}
+            - name: health
+              containerPort: {{ $healthPort }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - name: relay-tls
+              mountPath: /run/secrets/soha-network-relay-tls
+              readOnly: true
+            - name: relay-ticket
+              mountPath: /run/secrets/soha-network-relay-ticket
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: relay-tls
+          secret:
+            secretName: {{ $tlsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ $certKey | quote }}
+                path: tls.crt
+              - key: {{ $keyKey | quote }}
+                path: tls.key
+        - name: relay-ticket
+          secret:
+            secretName: {{ $ticketSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ $ticketKey | quote }}
+                path: ticket-public.pem
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+      {{- with $r.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: network-relay
+    {{- include "soha.labels" . | nindent 4 }}
+  {{- with $r.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $r.service.type }}
+  selector:
+    app.kubernetes.io/component: network-relay
+    {{- include "soha.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: tls-tcp
+      port: {{ int $r.service.tlsTcpPort }}
+      targetPort: tls-tcp
+    {{- if $enableUdp }}
+    - name: udp
+      port: {{ int $r.service.udpPort }}
+      targetPort: udp
+      protocol: UDP
+    {{- end }}
+{{- end }}

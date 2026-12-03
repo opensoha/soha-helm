@@ -45,8 +45,9 @@ postgres:
 Create the CA Secret in the release namespace and supply the database credentials
 through your existing secured values workflow. The chart mounts only `caKey` as
 `/run/soha-postgres/ca.crt` and sets `PGSSLROOTCERT` for Core and optional
-network-control, which shares Core's database and TLS mode. It does not change
-the independent bundled network-ingest database or configure client private keys.
+network-control, which shares Core's database and TLS mode. Ingest also uses
+this CA for its status connection when `existingStatusSecret` is set. The
+independent bundled ingest database retains its own connection settings.
 Use a new Secret name when rotating the CA to roll the affected Pods.
 
 ## Application data
@@ -239,10 +240,136 @@ The client certificate must use the exact URI SAN
 `spiffe://opensoha.local/network-ingest/core/soha-server`. Issue it separately
 from gateway and endpoint identities. The chart mounts both Secrets read-only.
 
+## Endpoint onboarding
+
+Endpoint certificate signing is disabled by default and requires the enabled
+network runtime. Do not enable it before the compatible image, ingest guard,
+database migration and limited grants have been rolled out and verified.
+
+```yaml
+networkRuntime:
+  enabled: true
+  existingTLSSecret: soha-network-runtime-tls
+  endpointOnboarding:
+    enabled: true
+    existingIssuerSecret: soha-endpoint-issuer
+    existingStatusSecret: soha-endpoint-status
+    controlURL: https://network-control.example:8082
+    controlServerName: network-control.example
+    ingestURL: https://soha-ingest.example:8083
+    ingestServerName: soha-ingest.example
+```
+
+Both URLs must be HTTPS and reachable by the App; the server names must match
+the corresponding serving certificates. The existing TLS Secret must also
+provide separate `control-client-ca.crt` and `ingest-client-ca.crt` client CA
+bundles in place of `client-ca.crt`. Each bundle must include the dedicated
+issuer CA public certificate in addition to the runtime client CA so
+network-control and ingest trust endpoint certificates.
+
+The issuer Secret contains `ca.crt`, `ca.key`, `control-ca.crt` and
+`ingest-ca.crt`. Only the main Core app and network-control receive the issuer
+Secret and the shared `SOHA_ENDPOINT_ONBOARDING_*` files, URLs and server names.
+Ingest receives only the status Secret key `dsn` as
+`SOHA_INGEST_ENDPOINT_STATUS_DSN_FILE`; it must never receive the issuer Secret
+or the signing key. The status database account is limited to
+`EXECUTE` on the two ingest guard functions, for example:
+
+```sql
+GRANT EXECUTE ON FUNCTION public.soha_endpoint_ingest_check(text, text) TO <status_role>;
+GRANT EXECUTE ON FUNCTION public.soha_endpoint_ingest_confirm(text, text) TO <status_role>;
+```
+
+Recommended phased rollout:
+
+1. Deploy the compatible image with onboarding disabled and run the ingest
+   guard migration; confirm the existing control/ingest paths and App traffic
+   still work.
+2. Provision the status role with only the two `EXECUTE` grants and the DSN
+   Secret. Add `ingest-client-ca.crt` to the TLS Secret. Set
+   `existingStatusSecret` while keeping `enabled: false` to deploy the guard before
+   signing starts. Verify the status role can call the functions and has no
+   direct table access. Use `sslmode=verify-full` in the DSN. When the database
+   uses a private CA, configure `postgres.existingCASecret` and `postgres.caKey`
+   to make the CA available at `/run/soha-postgres/ca.crt`. A DSN without its own
+   `sslrootcert` uses that file through `PGSSLROOTCERT`.
+3. Add `control-client-ca.crt` to the TLS Secret. Set `enabled: true` alongside
+   the issuer Secret, reachable HTTPS URLs and server names to roll out Core
+   and network-control. Confirm onboarding and renewal on a test device before
+   making the feature available to employees.
+
+The issuer CA is independent from other Core identities and the runtime serving
+CA. Certificate changes require a coordinated Pod restart; there is no
+automatic reload. Keep the feature disabled when the guard, migration, grants,
+image or trust bundles are not all in place.
+
 The privileged WireGuard gateway and FreeRADIUS/NAS adapter are intentionally
 not installed by this Chart. Deploy them from the version-matched raw manifests
 after reviewing host networking, `NET_ADMIN`, UDP exposure, certificate, and
 RADIUS shared-secret requirements.
+
+## WireGuard ciphertext relay
+
+The standalone WireGuard ciphertext relay is disabled by default and is
+independent of `networkRuntime.enabled`, so it can be rolled out before the
+control/ingest runtime. The relay only forwards end-to-end WireGuard ciphertext
+between authorized peers; it never receives business WireGuard private keys or
+WireGuard configuration, and it verifies short-lived signed tickets issued by
+Core. Keep all certificate, key, and ticket material in Kubernetes Secrets:
+never put it in values, ConfigMaps, or chart notes.
+
+```yaml
+networkRuntime:
+  relay:
+    enabled: true
+    replicaCount: 2
+    tls:
+      existingSecret: soha-network-relay-tls
+    ticketVerifier:
+      existingSecret: soha-network-relay-tickets
+```
+
+Both Secret references are required when the relay is enabled; rendering fails
+with an explicit error when either is empty. The TLS Secret must contain
+`tls.crt` and `tls.key` (override with `tls.certKey` / `tls.keyKey`) and the
+ticket verifier Secret must contain `ticket-public.pem` (override with
+`ticketVerifier.publicKeyKey`). The chart mounts both Secrets read-only and
+keeps them out of environment variables and ConfigMaps.
+
+The relay always serves the TLS/TCP ciphertext listener and exposes liveness and
+readiness probes on `/healthz`. UDP is opt-in: set `listen.enableUdp: true` only
+after the runtime's channel binding and replay protection are verified. The UDP
+container and Service ports are then rendered as `protocol: UDP`.
+
+| Value | Default | Purpose |
+| --- | --- | --- |
+| `relay.enabled` | `false` | Render the relay Deployment and Service. |
+| `relay.replicaCount` | `2` | Relay replicas. |
+| `relay.image.repository` | `ghcr.io/opensoha/soha-network-relay` | Released relay image. |
+| `relay.image.tag` | `""` | Defaults to the chart `appVersion` with a `v` prefix. |
+| `relay.image.pullPolicy` | `IfNotPresent` | Image pull policy. |
+| `relay.listen.tlsTcpPort` | `8443` | TLS/TCP ciphertext listener port. |
+| `relay.listen.udpPort` | `3478` | UDP ciphertext listener port. |
+| `relay.listen.enableUdp` | `false` | Render the UDP listener and Service port. |
+| `relay.listen.healthPort` | `8081` | Health listener for `/healthz` probes. |
+| `relay.tls.existingSecret` | `""` | Required TLS Secret; mounted read-only. |
+| `relay.tls.certKey` / `relay.tls.keyKey` | `tls.crt` / `tls.key` | TLS Secret keys. |
+| `relay.ticketVerifier.existingSecret` | `""` | Required ticket verifier Secret. |
+| `relay.ticketVerifier.publicKeyKey` | `ticket-public.pem` | Ticket public key Secret key. |
+| `relay.rateLimit.maxPacketsPerSecond` | `20000` | Per-connection packet budget. |
+| `relay.rateLimit.maxBytesPerSecond` | `104857600` | Per-connection byte budget. |
+| `relay.rateLimit.maxPairs` | `4096` | Maximum concurrently relayed pairs. |
+| `relay.service.type` | `ClusterIP` | Relay Service type. |
+| `relay.service.tlsTcpPort` / `relay.service.udpPort` | `8443` / `3478` | Service ports. |
+| `relay.service.annotations` | `{}` | Service annotations. |
+| `relay.podAnnotations`, `relay.nodeSelector`, `relay.tolerations`, `relay.affinity`, `relay.resources` | empty | Scheduling and Pod overrides. |
+
+The Pod template carries a checksum of the relay configuration and Secret
+references, so changing ports, limits, or Secret names triggers a clean rolling
+update. Rotating the contents of an existing Secret requires a coordinated Pod
+restart; there is no automatic reload. The health port is used for probes only
+and is not added to the Service. Keep the Service `ClusterIP` unless a separately
+reviewed ingress or load balancer is required for the TLS/TCP fallback path.
 
 ## Prometheus and Grafana migration
 

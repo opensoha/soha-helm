@@ -234,6 +234,8 @@
       "required": [
         "enabled",
         "existingTLSSecret",
+        "endpointOnboarding",
+        "relay",
         "control",
         "ingest",
         "ingestPostgres"
@@ -245,6 +247,259 @@
         "existingTLSSecret": {
           "type": "string",
           "maxLength": 253
+        },
+        "endpointOnboarding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "existingIssuerSecret",
+            "existingStatusSecret",
+            "controlURL",
+            "controlServerName",
+            "ingestURL",
+            "ingestServerName"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "existingIssuerSecret": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "existingStatusSecret": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "controlURL": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "controlServerName": {
+              "type": "string",
+              "maxLength": 253
+            },
+            "ingestURL": {
+              "type": "string",
+              "maxLength": 2048
+            },
+            "ingestServerName": {
+              "type": "string",
+              "maxLength": 253
+            }
+          }
+        },
+        "relay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "replicaCount",
+            "image",
+            "listen",
+            "tls",
+            "ticketVerifier",
+            "rateLimit",
+            "service",
+            "podAnnotations",
+            "nodeSelector",
+            "tolerations",
+            "affinity",
+            "resources"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "replicaCount": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repository",
+                "tag",
+                "pullPolicy"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ]
+                }
+              }
+            },
+            "listen": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tlsTcpPort",
+                "udpPort",
+                "enableUdp",
+                "healthPort"
+              ],
+              "properties": {
+                "tlsTcpPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "udpPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "enableUdp": {
+                  "type": "boolean"
+                },
+                "healthPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              }
+            },
+            "tls": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "existingSecret",
+                "certKey",
+                "keyKey"
+              ],
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "certKey": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "maxLength": 253
+                },
+                "keyKey": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "maxLength": 253
+                }
+              }
+            },
+            "ticketVerifier": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "existingSecret",
+                "publicKeyKey"
+              ],
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "publicKeyKey": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "maxLength": 253
+                }
+              }
+            },
+            "rateLimit": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "maxPacketsPerSecond",
+                "maxBytesPerSecond",
+                "maxPairs"
+              ],
+              "properties": {
+                "maxPacketsPerSecond": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "maxBytesPerSecond": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "maxPairs": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "tlsTcpPort",
+                "udpPort",
+                "annotations"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ClusterIP",
+                    "NodePort",
+                    "LoadBalancer"
+                  ]
+                },
+                "tlsTcpPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "udpPort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "nodeSelector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "tolerations": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "affinity": {
+              "type": "object"
+            },
+            "resources": {
+              "type": "object"
+            }
+          }
         },
         "control": {
           "type": "object",
@@ -2092,6 +2347,71 @@
               },
               "slots": {
                 "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "networkRuntime": {
+            "properties": {
+              "endpointOnboarding": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            },
+            "required": [
+              "endpointOnboarding"
+            ]
+          }
+        },
+        "required": [
+          "networkRuntime"
+        ]
+      },
+      "then": {
+        "properties": {
+          "networkRuntime": {
+            "properties": {
+              "enabled": {
+                "const": true
+              },
+              "endpointOnboarding": {
+                "properties": {
+                  "existingIssuerSecret": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "existingStatusSecret": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "controlURL": {
+                    "type": "string",
+                    "pattern": "^https://[^\\s]+$"
+                  },
+                  "controlServerName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "ingestURL": {
+                    "type": "string",
+                    "pattern": "^https://[^\\s]+$"
+                  },
+                  "ingestServerName": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               }
             }
           }

@@ -49,8 +49,62 @@ networkRuntime:
   # Runs network-control and high-frequency ingest outside the core Pod.
   enabled: false
   # Existing Secret keys: network-control.crt, network-control.key,
-  # ingest.crt, ingest.key, and client-ca.crt.
+  # ingest.crt, ingest.key, and client-ca.crt. When endpointOnboarding is
+  # enabled, provide separate control-client-ca.crt and ingest-client-ca.crt
+  # bundles instead; each must include the dedicated issuer CA public cert.
   existingTLSSecret: ""
+  # Opt-in endpoint certificate issuance. Keep disabled until the compatible
+  # image, ingest guard/migration/grants and phased rollout are verified.
+  # Issuer Secret keys: ca.crt, ca.key, control-ca.crt, ingest-ca.crt.
+  # Status Secret key: dsn for the EXECUTE-only ingest check/confirm account.
+  endpointOnboarding:
+    enabled: false
+    existingIssuerSecret: ""
+    existingStatusSecret: ""
+    controlURL: ""
+    controlServerName: ""
+    ingestURL: ""
+    ingestServerName: ""
+  # Standalone WireGuard ciphertext relay (Task137 B3). Disabled by default and
+  # independent of networkRuntime.enabled; the relay forwards only end-to-end
+  # WireGuard ciphertext and never holds business private keys. Secret
+  # references are required when enabled. Keep certificate, key, and ticket
+  # material in Kubernetes Secrets, never in values or ConfigMaps.
+  # TLS Secret keys: tls.crt, tls.key. Ticket verifier Secret key:
+  # ticket-public.pem.
+  relay:
+    enabled: false
+    replicaCount: 2
+    image:
+      repository: ghcr.io/opensoha/soha-network-relay
+      tag: ""
+      pullPolicy: IfNotPresent
+    listen:
+      tlsTcpPort: 8443
+      udpPort: 3478
+      enableUdp: false
+      healthPort: 8081
+    tls:
+      existingSecret: ""
+      certKey: tls.crt
+      keyKey: tls.key
+    ticketVerifier:
+      existingSecret: ""
+      publicKeyKey: ticket-public.pem
+    rateLimit:
+      maxPacketsPerSecond: 20000
+      maxBytesPerSecond: 104857600
+      maxPairs: 4096
+    service:
+      type: ClusterIP
+      tlsTcpPort: 8443
+      udpPort: 3478
+      annotations: {}
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    resources: {}
   control:
     service:
       type: LoadBalancer

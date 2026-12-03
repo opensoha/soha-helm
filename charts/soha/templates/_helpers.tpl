@@ -38,6 +38,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- printf "%s-ingest-postgres" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{- define "soha.networkRelayName" -}}
+{{- printf "%s-network-relay" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
 {{- define "soha.postgresHost" -}}
 {{- if .Values.postgres.enabled -}}
 {{- include "soha.postgresServiceName" . -}}

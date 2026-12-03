@@ -156,6 +156,30 @@ spec:
               readOnly: true
             - name: runtime-tls
               mountPath: /private
+        {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
+        - name: prepare-endpoint-issuer
+          image: {{ include "soha.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              mkdir -p /private/endpoint-issuer
+              chmod 0700 /private/endpoint-issuer
+              for key in ca.crt ca.key control-ca.crt ingest-ca.crt; do
+                test -s "/secret-source/$key"
+                cp "/secret-source/$key" "/private/endpoint-issuer/$key"
+                chmod 0600 "/private/endpoint-issuer/$key"
+              done
+          volumeMounts:
+            - name: endpoint-issuer-source
+              mountPath: /secret-source
+              readOnly: true
+            - name: endpoint-issuer
+              mountPath: /private
+        {{- end }}
       containers:
         - name: network-control
           image: {{ include "soha.image" . | quote }}
@@ -192,6 +216,17 @@ spec:
               value: /run/soha-network-control/tls.key
             - name: SOHA_NETWORK_CONTROL_TLS_CLIENT_CA_FILE
               value: /run/soha-network-control/client-ca.crt
+            {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
+            {{- $o := .Values.networkRuntime.endpointOnboarding }}
+            - {name: SOHA_ENDPOINT_ONBOARDING_CA_FILE, value: /run/soha-endpoint-issuer/ca.crt}
+            - {name: SOHA_ENDPOINT_ONBOARDING_KEY_FILE, value: /run/soha-endpoint-issuer/ca.key}
+            - {name: SOHA_ENDPOINT_ONBOARDING_CONTROL_URL, value: {{ $o.controlURL | quote }}}
+            - {name: SOHA_ENDPOINT_ONBOARDING_CONTROL_SERVER_NAME, value: {{ $o.controlServerName | quote }}}
+            - {name: SOHA_ENDPOINT_ONBOARDING_CONTROL_SERVER_CA_FILE, value: /run/soha-endpoint-issuer/control-ca.crt}
+            - {name: SOHA_ENDPOINT_ONBOARDING_INGEST_URL, value: {{ $o.ingestURL | quote }}}
+            - {name: SOHA_ENDPOINT_ONBOARDING_INGEST_SERVER_NAME, value: {{ $o.ingestServerName | quote }}}
+            - {name: SOHA_ENDPOINT_ONBOARDING_INGEST_SERVER_CA_FILE, value: /run/soha-endpoint-issuer/ingest-ca.crt}
+            {{- end }}
           ports:
             - containerPort: 8082
               name: https
@@ -228,6 +263,12 @@ spec:
               mountPath: /run/soha-network-control
               subPath: tls
               readOnly: true
+            {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
+            - name: endpoint-issuer
+              mountPath: /run/soha-endpoint-issuer
+              subPath: endpoint-issuer
+              readOnly: true
+            {{- end }}
       volumes:
         - name: app-config
           secret:
@@ -250,8 +291,31 @@ spec:
                 path: tls.crt
               - key: network-control.key
                 path: tls.key
+              {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
+              - key: control-client-ca.crt
+                path: client-ca.crt
+              {{- else }}
               - key: client-ca.crt
                 path: client-ca.crt
+              {{- end }}
+        {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
+        - name: endpoint-issuer
+          emptyDir:
+            medium: Memory
+        - name: endpoint-issuer-source
+          secret:
+            secretName: {{ .Values.networkRuntime.endpointOnboarding.existingIssuerSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: ca.key
+                path: ca.key
+              - key: control-ca.crt
+                path: control-ca.crt
+              - key: ingest-ca.crt
+                path: ingest-ca.crt
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -320,6 +384,28 @@ spec:
               readOnly: true
             - name: runtime-tls
               mountPath: /private
+        {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
+        - name: prepare-endpoint-status
+          image: {{ include "soha.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              mkdir -p /private/endpoint-status
+              chmod 0700 /private/endpoint-status
+              test -s /secret-source/dsn
+              cp /secret-source/dsn /private/endpoint-status/dsn
+              chmod 0600 /private/endpoint-status/dsn
+          volumeMounts:
+            - name: endpoint-status-source
+              mountPath: /secret-source
+              readOnly: true
+            - name: endpoint-status
+              mountPath: /private
+        {{- end }}
       containers:
         - name: ingest
           image: {{ include "soha.image" . | quote }}
@@ -344,12 +430,19 @@ spec:
                 secretKeyRef:
                   name: {{ include "soha.fullname" . }}-config
                   key: ingest-postgres-password
+            {{- if and .Values.networkRuntime.endpointOnboarding.existingStatusSecret .Values.postgres.existingCASecret }}
+            - name: PGSSLROOTCERT
+              value: /run/soha-postgres/ca.crt
+            {{- end }}
             - name: SOHA_INGEST_TLS_CERT_FILE
               value: /run/soha-ingest/tls.crt
             - name: SOHA_INGEST_TLS_KEY_FILE
               value: /run/soha-ingest/tls.key
             - name: SOHA_INGEST_TLS_CLIENT_CA_FILE
               value: /run/soha-ingest/client-ca.crt
+            {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
+            - {name: SOHA_INGEST_ENDPOINT_STATUS_DSN_FILE, value: /run/soha-endpoint-status/dsn}
+            {{- end }}
           ports:
             - containerPort: 8083
               name: https
@@ -381,6 +474,17 @@ spec:
               mountPath: /run/soha-ingest
               subPath: tls
               readOnly: true
+            {{- if and .Values.networkRuntime.endpointOnboarding.existingStatusSecret .Values.postgres.existingCASecret }}
+            - name: postgres-ca
+              mountPath: /run/soha-postgres
+              readOnly: true
+            {{- end }}
+            {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
+            - name: endpoint-status
+              mountPath: /run/soha-endpoint-status
+              subPath: endpoint-status
+              readOnly: true
+            {{- end }}
       volumes:
         - name: app-config
           secret:
@@ -397,8 +501,31 @@ spec:
                 path: tls.crt
               - key: ingest.key
                 path: tls.key
+              {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
+              - key: ingest-client-ca.crt
+                path: client-ca.crt
+              {{- else }}
               - key: client-ca.crt
                 path: client-ca.crt
+              {{- end }}
+        {{- if and .Values.networkRuntime.endpointOnboarding.existingStatusSecret .Values.postgres.existingCASecret }}
+        - name: postgres-ca
+          secret:
+            secretName: {{ .Values.postgres.existingCASecret | quote }}
+            items: [{key: {{ .Values.postgres.caKey | quote }}, path: ca.crt}]
+        {{- end }}
+        {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
+        - name: endpoint-status
+          emptyDir:
+            medium: Memory
+        - name: endpoint-status-source
+          secret:
+            secretName: {{ .Values.networkRuntime.endpointOnboarding.existingStatusSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: dsn
+                path: dsn
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

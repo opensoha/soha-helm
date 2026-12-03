@@ -63,6 +63,14 @@ class ProxyRender(unittest.TestCase):
         r=render("soha",v);self.assertEqual(r.returncode,0,r.stderr)
         self.assertIn("replicas: 1",r.stdout)
         self.assertIn("replicas: 0",r.stdout)
+    def test_rejects_retired_builtin_engines(self):
+        for engine in ("sing-box", "v2ray"):
+            with self.subTest(engine=engine):
+                values = self.values()
+                values["proxyRuntime"]["engine"] = engine
+                result = render("soha", values)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, r"proxyRuntime[./]engine")
     def test_fail_closed(self):
         mutations=[
           lambda v:v["proxyRuntime"].update(replicas=3),

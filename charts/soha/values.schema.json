@@ -1006,10 +1006,9 @@
           "maximum": 128
         },
         "engine": {
+          "description": "Mihomo is the sole built-in proxy engine.",
           "enum": [
-            "mihomo",
-            "sing-box",
-            "v2ray"
+            "mihomo"
           ]
         },
         "serviceType": {

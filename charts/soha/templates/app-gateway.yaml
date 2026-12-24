@@ -23,7 +23,7 @@
 {{- if not (regexMatch "^https?://[^\\s]+$" $publicCoreUrl) }}{{ fail "appGateway.publicCoreUrl must be an http(s) URL" }}{{ end }}
 {{- $existingSecret := trim (default "" $g.existingSecret) }}
 {{- if not $existingSecret }}{{ fail "appGateway.existingSecret is required when appGateway.enabled=true; raw inline secrets are forbidden" }}{{ end }}
-{{- $coreConfigSecret := printf "%s-config" (include "soha.fullname" .) }}
+{{- $coreConfigSecret := include "soha.configSecretName" . }}
 {{- if eq $existingSecret $coreConfigSecret }}{{ fail "appGateway.existingSecret must be a dedicated Secret separate from the control-plane config Secret" }}{{ end }}
 {{- $gatewayTokenKey := trim (default "gateway-token" $g.gatewayTokenKey) }}
 {{- $cookieSecretKey := trim (default "cookie-secret" $g.cookieSecretKey) }}
@@ -105,7 +105,7 @@ metadata:
     app.kubernetes.io/component: app-gateway
     {{- include "soha.labels" . | nindent 4 }}
 spec:
-  replicas: {{ default 2 $g.replicas }}
+  replicas: {{ ternary 2 (int $g.replicas) (kindIs "invalid" $g.replicas) }}
   selector:
     matchLabels:
       app.kubernetes.io/component: app-gateway

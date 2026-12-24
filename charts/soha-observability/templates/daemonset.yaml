@@ -2,7 +2,7 @@
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: {{ include "soha-observability.fullname" . }}-collector
+  name: {{ include "soha-observability.collectorName" . }}
   labels:
     {{- include "soha-observability.labels" . | nindent 4 }}
     app.kubernetes.io/component: collector
@@ -15,6 +15,9 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+        {{- with .Values.collector.otlp.secretRevision }}
+        soha.io/otlp-secret-revision: {{ . | quote }}
+        {{- end }}
       labels:
         {{- include "soha-observability.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: collector
@@ -25,6 +28,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
 {{- if has "logs" .Values.collector.signalAllowlist }}
         supplementalGroups:
           - {{ .Values.collector.podLogGroupId }}
@@ -106,21 +111,28 @@ spec:
             - name: pod-logs
               mountPath: /var/log/pods
               readOnly: true
+            - name: checkpoints
+              mountPath: /var/lib/otelcol/checkpoints
 {{- end }}
       volumes:
         - name: config
           configMap:
-            name: {{ include "soha-observability.fullname" . }}-config
+            name: {{ include "soha-observability.configMapName" . }}
 {{- if .Values.collector.otlp.enabled }}
         - name: otlp-auth
           secret:
             secretName: {{ .Values.collector.otlp.existingSecret | quote }}
+            defaultMode: 0440
 {{- end }}
 {{- if has "logs" .Values.collector.signalAllowlist }}
         - name: pod-logs
           hostPath:
             path: /var/log/pods
             type: Directory
+        - name: checkpoints
+          hostPath:
+            path: /var/lib/soha-otelcol-checkpoints
+            type: DirectoryOrCreate
 {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

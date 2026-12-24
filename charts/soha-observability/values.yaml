@@ -23,6 +23,7 @@ collector:
   otlp:
     enabled: false
     existingSecret: ""
+    secretRevision: ""
   destination:
     endpoint: ""
     tenantId: ""
@@ -54,6 +55,8 @@ collector:
 
 loki:
   enabled: true
+  networkPolicy:
+    enabled: true
   image:
     repository: grafana/loki
     tag: 3.7.4

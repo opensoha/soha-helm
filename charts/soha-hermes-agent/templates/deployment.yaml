@@ -1,3 +1,6 @@
+{{- if and .Values.persistence.enabled (gt (int .Values.replicaCount) 1) }}
+{{- fail "multi-replica soha-hermes-agent with ReadWriteOnce persistence is unsupported; disable persistence or set replicaCount=1" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +18,7 @@ spec:
       {{- include "soha-hermes-agent.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if .Values.secrets.controlPlaneBearerToken }}
+      {{- if or .Values.secrets.controlPlaneBearerToken .Values.secrets.agentAuthBearerToken }}
       annotations:
         checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum | quote }}
       {{- else if .Values.secrets.controlPlaneExistingSecret.revision }}
@@ -26,6 +29,7 @@ spec:
         {{- include "soha-hermes-agent.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/part-of: opensoha
     spec:
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -48,27 +52,29 @@ spec:
               value: production
             - name: SOHA_AGENT_HTTP_ADDR
               value: :18080
+            {{- if or .Values.secrets.agentAuthBearerToken (dig "name" "" (default dict .Values.secrets.agentAuthExistingSecret)) }}
             - name: SOHA_AGENT_AUTH_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
-{{- if .Values.secrets.controlPlaneBearerToken }}
-                  name: {{ include "soha-hermes-agent.fullname" . }}-secrets
-                  key: control-plane-bearer-token
+{{- if .Values.secrets.agentAuthBearerToken }}
+                  name: {{ include "soha-hermes-agent.secretName" . | quote }}
+                  key: agent-auth-bearer-token
 {{- else }}
-                  name: {{ required "secrets.controlPlaneExistingSecret.name is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.name }}
-                  key: {{ required "secrets.controlPlaneExistingSecret.key is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.key }}
+                  name: {{ .Values.secrets.agentAuthExistingSecret.name | quote }}
+                  key: {{ default "agent-bearer-token" .Values.secrets.agentAuthExistingSecret.key | quote }}
 {{- end }}
+            {{- end }}
             - name: SOHA_AGENT_CONTROL_PLANE_BASE_URL
               value: {{ .Values.controlPlane.baseUrl | quote }}
             - name: SOHA_AGENT_CONTROL_PLANE_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
 {{- if .Values.secrets.controlPlaneBearerToken }}
-                  name: {{ include "soha-hermes-agent.fullname" . }}-secrets
+                  name: {{ include "soha-hermes-agent.secretName" . | quote }}
                   key: control-plane-bearer-token
 {{- else }}
-                  name: {{ required "secrets.controlPlaneExistingSecret.name is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.name }}
-                  key: {{ required "secrets.controlPlaneExistingSecret.key is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.key }}
+                  name: {{ required "secrets.controlPlaneExistingSecret.name is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.name | quote }}
+                  key: {{ required "secrets.controlPlaneExistingSecret.key is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.key | quote }}
 {{- end }}
             - name: SOHA_AGENT_CONTROL_PLANE_AGENT_ID
               value: {{ .Values.controlPlane.agentId | quote }}
@@ -95,6 +101,8 @@ spec:
           volumeMounts:
             - name: runtime
               mountPath: {{ .Values.controlPlane.workspaceRoot | quote }}
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /readyz
@@ -110,10 +118,14 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
         - name: runtime
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ include "soha-hermes-agent.fullname" . }}-runtime
+            claimName: {{ include "soha-hermes-agent.pvcName" . }}
           {{- else }}
           emptyDir: {}
           {{- end }}

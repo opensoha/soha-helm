@@ -1,8 +1,8 @@
-{{- if and (eq .Values.profile "starter") .Values.persistence.enabled }}
+{{- if and (include "soha-observability.lokiEnabled" .) .Values.persistence.enabled }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "soha-observability.fullname" . }}-loki
+  name: {{ include "soha-observability.lokiName" . }}
   annotations:
     helm.sh/resource-policy: keep
   labels:

@@ -1,14 +1,24 @@
+{{- if and .Values.collector.enabled (has "logs" .Values.collector.signalAllowlist) (not (include "soha-observability.lokiEnabled" .)) (not (trim (default "" .Values.collector.destination.endpoint))) }}
+{{- fail "logs pipeline requires either in-cluster Loki or collector.destination.endpoint" }}
+{{- end }}
+{{- if or .Values.collector.enabled (include "soha-observability.lokiEnabled" .) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "soha-observability.fullname" . }}-config
+  name: {{ include "soha-observability.configMapName" . }}
   labels:
     {{- include "soha-observability.labels" . | nindent 4 }}
 data:
+{{- if .Values.collector.enabled }}
   otel.yaml: |
     extensions:
       health_check:
         endpoint: 0.0.0.0:13133
+{{- if has "logs" .Values.collector.signalAllowlist }}
+      file_storage/checkpoints:
+        directory: /var/lib/otelcol/checkpoints
+        create_directory: true
+{{- end }}
 {{- if .Values.collector.otlp.enabled }}
       bearertokenauth/ingest:
         filename: /etc/otel-auth/bearer_token
@@ -26,6 +36,7 @@ data:
 {{- end }}
         include_file_path: true
         start_at: end
+        storage: file_storage/checkpoints
         operators:
           - type: container
 {{- end }}
@@ -50,7 +61,7 @@ data:
     processors:
       memory_limiter:
         check_interval: 1s
-        limit_mib: 384
+        limit_mib: {{ include "soha-observability.memoryLimitMiB" . }}
       resource:
         attributes:
           - key: soha.workspace.id
@@ -126,6 +137,9 @@ data:
     service:
       extensions:
         - health_check
+{{- if has "logs" .Values.collector.signalAllowlist }}
+        - file_storage/checkpoints
+{{- end }}
 {{- if .Values.collector.otlp.enabled }}
         - bearertokenauth/ingest
 {{- end }}
@@ -172,7 +186,8 @@ data:
             - batch
           exporters: [otlp/traces]
 {{- end }}
-{{- if eq .Values.profile "starter" }}
+{{- end }}
+{{- if include "soha-observability.lokiEnabled" . }}
   loki.yaml: |
     auth_enabled: false
     server:
@@ -213,4 +228,5 @@ data:
                 - k8s.pod.name
                 - k8s.container.name
                 - service.name
+{{- end }}
 {{- end }}

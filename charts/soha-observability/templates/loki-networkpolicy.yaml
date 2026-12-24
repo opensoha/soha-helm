@@ -1,0 +1,29 @@
+{{- if and (include "soha-observability.lokiEnabled" .) (default true (dig "networkPolicy" "enabled" true .Values.loki)) }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "soha-observability.lokiName" . }}
+  labels:
+    {{- include "soha-observability.labels" . | nindent 4 }}
+    app.kubernetes.io/component: loki
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "soha-observability.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: loki
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "soha-observability.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: collector
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: soha
+              app.kubernetes.io/component: app
+      ports:
+        - protocol: TCP
+          port: 3100
+{{- end }}

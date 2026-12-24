@@ -12,6 +12,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: dsh-runtime
+    {{- include "soha.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 spec:
@@ -28,6 +31,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: dsh-runtime
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -77,7 +83,7 @@ spec:
             - {name: SOHA_DSH_PLUGIN_ASSETS_FILE, value: /run/dsh-registry/registry.json}
             {{- end }}
           resources: {{ toYaml .Values.dshRuntime.resources | nindent 12 }}
-          readinessProbe: &health
+          readinessProbe:
             exec:
               command:
                 - node
@@ -85,8 +91,19 @@ spec:
                 - 'fetch("http://127.0.0.1:8097/v1/health",{headers:{authorization:"Bearer "+require("fs").readFileSync(process.env.SOHA_DSH_SERVICE_TOKEN_FILE,"utf8").trim()},signal:AbortSignal.timeout(3000)}).then(async r=>process.exit(r.ok&&(await r.json()).ready?0:1)).catch(()=>process.exit(1))'
             timeoutSeconds: 5
             periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: http
+            timeoutSeconds: 3
+            periodSeconds: 20
           startupProbe:
-            <<: *health
+            exec:
+              command:
+                - node
+                - -e
+                - 'fetch("http://127.0.0.1:8097/v1/health",{headers:{authorization:"Bearer "+require("fs").readFileSync(process.env.SOHA_DSH_SERVICE_TOKEN_FILE,"utf8").trim()},signal:AbortSignal.timeout(3000)}).then(async r=>process.exit(r.ok&&(await r.json()).ready?0:1)).catch(()=>process.exit(1))'
+            timeoutSeconds: 5
+            periodSeconds: 15
             failureThreshold: 20
           volumeMounts:
             - {name: data, mountPath: /var/lib/soha-dsh}
@@ -132,6 +149,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: dsh-runtime
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
   selector: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: dsh-runtime}

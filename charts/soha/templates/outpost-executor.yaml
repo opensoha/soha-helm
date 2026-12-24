@@ -1,6 +1,7 @@
 {{- if .Values.outpostExecutor.enabled }}
 {{- $cfg := .Values.outpostExecutor }}
-{{- $name := printf "%s-outpost-executor" (include "soha.fullname" . | trunc 46 | trimSuffix "-") }}
+{{- $name := printf "%s-outpost-executor" (include "soha.fullname" . | trunc 41 | trimSuffix "-") }}
+{{- if eq $cfg.existingTokenSecret (include "soha.configSecretName" .) }}{{ fail "Outpost executor must not reuse generic Core credentials" }}{{ end }}
 {{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
 {{- fail "Outpost executor unsupported: admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy is required" }}
 {{- end }}
@@ -19,12 +20,16 @@ kind: ServiceAccount
 metadata:
   name: {{ $name }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $name }}
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 data:
   config.json: {{ dict "controlPlaneUrl" $cfg.controlPlaneUrl "executorId" $cfg.executorId "tokenFile" "/var/run/soha-outpost-executor/token" "slots" $cfg.slots | toJson | quote }}
 ---
@@ -32,6 +37,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   replicas: {{ ternary 1 0 $cfg.start }}
   strategy:
@@ -48,6 +55,10 @@ spec:
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsUser: 10001
         runAsGroup: 10001
@@ -57,7 +68,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: executor
-          image: {{ printf "%s:%s" $cfg.image.repository $cfg.image.tag | quote }}
+          image: {{ ternary (printf "%s@%s" $cfg.image.repository $cfg.image.tag) (printf "%s:%s" $cfg.image.repository $cfg.image.tag) (hasPrefix "sha256:" $cfg.image.tag) | quote }}
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
           command: ["/app/outpost-runtime-executor"]
           securityContext:

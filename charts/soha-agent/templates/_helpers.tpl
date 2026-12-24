@@ -10,6 +10,18 @@
 {{- end -}}
 {{- end -}}
 
+{{- define "soha-agent.secretName" -}}
+{{- printf "%s-secrets" (include "soha-agent.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha-agent.configMapName" -}}
+{{- printf "%s-config" (include "soha-agent.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha-agent.pvcName" -}}
+{{- printf "%s-state" (include "soha-agent.fullname" . | trunc 57 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "soha-agent.labels" -}}
 app.kubernetes.io/name: {{ include "soha-agent.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}

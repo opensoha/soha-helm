@@ -1,3 +1,7 @@
+{{- $rwoAgent := and (ne .Values.mode "outpost") .Values.persistence.enabled }}
+{{- if and $rwoAgent (gt (int .Values.replicaCount) 1) }}
+{{- fail "multi-replica agent with ReadWriteOnce persistence is unsupported; disable persistence or set replicaCount=1" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,7 +12,7 @@ spec:
 {{- if or (ne .Values.mode "outpost") (eq .Values.outpostRuntime.owner "external") }}
   replicas: {{ .Values.replicaCount }}
 {{- end }}
-{{- if and (eq .Values.mode "outpost") (eq .Values.outpostRuntime.accessMode "ReadWriteOnce") }}
+{{- if or (and (eq .Values.mode "outpost") (eq .Values.outpostRuntime.accessMode "ReadWriteOnce")) $rwoAgent }}
   strategy:
     type: Recreate
 {{- end }}
@@ -19,7 +23,7 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
-        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum | quote }}
+        checksum/secret: {{ .Values.secrets | toJson | sha256sum | quote }}
       labels:
         {{- include "soha-agent.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/part-of: opensoha
@@ -60,22 +64,22 @@ spec:
               valueFrom:
                 secretKeyRef:
 {{- if .Values.secrets.controlPlaneBearerToken }}
-                  name: {{ include "soha-agent.fullname" . }}-secrets
+                  name: {{ include "soha-agent.secretName" . | quote }}
                   key: control-plane-bearer-token
 {{- else }}
-                  name: {{ required "secrets.controlPlaneExistingSecret.name is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.name }}
-                  key: {{ required "secrets.controlPlaneExistingSecret.key is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.key }}
+                  name: {{ required "secrets.controlPlaneExistingSecret.name is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.name | quote }}
+                  key: {{ required "secrets.controlPlaneExistingSecret.key is required when controlPlaneBearerToken is empty" .Values.secrets.controlPlaneExistingSecret.key | quote }}
 {{- end }}
 {{- end }}
             - name: SOHA_AGENT_PROMETHEUS_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "soha-agent.fullname" . }}-secrets
+                  name: {{ include "soha-agent.secretName" . | quote }}
                   key: prometheus-bearer-token
             - name: SOHA_AGENT_AUTH_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "soha-agent.fullname" . }}-secrets
+                  name: {{ include "soha-agent.secretName" . | quote }}
                   key: agent-bearer-token
           volumeMounts:
             - name: config
@@ -87,6 +91,8 @@ spec:
             - name: state
               mountPath: /var/lib/soha-agent
               subPath: data
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: {{ ternary "/readyz" "/api/v1/healthz" (eq .Values.mode "outpost") }}
@@ -104,11 +110,15 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: {{ include "soha-agent.fullname" . }}-config
+            name: {{ include "soha-agent.configMapName" . }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
         - name: state
           {{- if or .Values.persistence.enabled (eq .Values.mode "outpost") }}
           persistentVolumeClaim:
-            claimName: {{ if and (eq .Values.mode "outpost") .Values.outpostRuntime.existingStateClaim }}{{ .Values.outpostRuntime.existingStateClaim | quote }}{{ else }}{{ include "soha-agent.fullname" . }}-state{{ end }}
+            claimName: {{ if and (eq .Values.mode "outpost") .Values.outpostRuntime.existingStateClaim }}{{ .Values.outpostRuntime.existingStateClaim | quote }}{{ else }}{{ include "soha-agent.pvcName" . }}{{ end }}
           {{- else }}
           emptyDir: {}
           {{- end }}

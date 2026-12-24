@@ -10,6 +10,14 @@
 {{- end -}}
 {{- end -}}
 
+{{- define "soha-hermes-agent.secretName" -}}
+{{- printf "%s-secrets" (include "soha-hermes-agent.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha-hermes-agent.pvcName" -}}
+{{- printf "%s-runtime" (include "soha-hermes-agent.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "soha-hermes-agent.labels" -}}
 app.kubernetes.io/name: {{ include "soha-hermes-agent.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}

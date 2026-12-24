@@ -3,6 +3,38 @@
 {{- if regexMatch "^v?0\\.1\\.[0-8]$" $tag }}
 {{- fail "networkRuntime requires an image containing /app/network-control and /app/ingest; set image.tag to a tested build (for example local), not a release before v0.1.9" }}
 {{- end }}
+{{- $networkControlSecret := include "soha.networkControlConfigSecretName" . }}
+{{- $ingestSecret := include "soha.ingestConfigSecretName" . }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $networkControlSecret }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/component: network-control
+    {{- include "soha.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  postgres-password: {{ include "soha.postgresPassword" . | quote }}
+  config.yaml: |-
+{{- include "soha.networkControlConfig" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $ingestSecret }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    app.kubernetes.io/component: network-ingest
+    {{- include "soha.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  ingest-postgres-password: {{ include "soha.ingestPostgresPassword" . | quote }}
+  config.yaml: |-
+{{- include "soha.ingestConfig" . | nindent 4 }}
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -42,9 +74,26 @@ spec:
         {{- include "soha.selectorLabels" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: postgres
           image: {{ .Values.networkRuntime.ingestPostgres.image | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           args:
             - postgres
             - -c
@@ -62,8 +111,10 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "soha.fullname" . }}-config
+                  name: {{ $ingestSecret }}
                   key: ingest-postgres-password
+          resources:
+            {{- toYaml .Values.networkRuntime.ingestPostgres.resources | nindent 12 }}
           startupProbe:
             exec:
               command: [sh, -ec, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
@@ -120,7 +171,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include "soha.appConfigChecksum" . | quote }}
+        checksum/config: {{ include "soha.networkControlConfigChecksum" . | quote }}
       labels:
         app.kubernetes.io/component: network-control
         {{- include "soha.selectorLabels" . | nindent 8 }}
@@ -134,51 +185,9 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
-        - name: prepare-runtime-tls
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/tls
-              chmod 0700 /private/tls
-              for key in tls.crt tls.key client-ca.crt; do
-                test -s "/secret-source/$key"
-                cp "/secret-source/$key" "/private/tls/$key"
-                chmod 0600 "/private/tls/$key"
-              done
-          volumeMounts:
-            - name: runtime-tls-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: runtime-tls
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-runtime-tls" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/tls" "keys" (list "tls.crt" "tls.key" "client-ca.crt") "sourceVolume" "runtime-tls-source" "destVolume" "runtime-tls") | nindent 8 }}
         {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
-        - name: prepare-endpoint-issuer
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/endpoint-issuer
-              chmod 0700 /private/endpoint-issuer
-              for key in ca.crt ca.key control-ca.crt ingest-ca.crt; do
-                test -s "/secret-source/$key"
-                cp "/secret-source/$key" "/private/endpoint-issuer/$key"
-                chmod 0600 "/private/endpoint-issuer/$key"
-              done
-          volumeMounts:
-            - name: endpoint-issuer-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: endpoint-issuer
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-endpoint-issuer" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/endpoint-issuer" "keys" (list "ca.crt" "ca.key" "control-ca.crt" "ingest-ca.crt") "sourceVolume" "endpoint-issuer-source" "destVolume" "endpoint-issuer") | nindent 8 }}
         {{- end }}
       containers:
         - name: network-control
@@ -208,7 +217,7 @@ spec:
             - name: SOHA_NETWORK_CONTROL_DATABASE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "soha.fullname" . }}-config
+                  name: {{ $networkControlSecret }}
                   key: postgres-password
             - name: SOHA_NETWORK_CONTROL_TLS_CERT_FILE
               value: /run/soha-network-control/tls.crt
@@ -272,7 +281,7 @@ spec:
       volumes:
         - name: app-config
           secret:
-            secretName: {{ include "soha.fullname" . }}-config
+            secretName: {{ $networkControlSecret }}
         {{- if .Values.postgres.existingCASecret }}
         - name: postgres-ca
           secret:
@@ -348,7 +357,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include "soha.appConfigChecksum" . | quote }}
+        checksum/config: {{ include "soha.ingestConfigChecksum" . | quote }}
       labels:
         app.kubernetes.io/component: network-ingest
         {{- include "soha.selectorLabels" . | nindent 8 }}
@@ -362,49 +371,9 @@ spec:
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
-        - name: prepare-runtime-tls
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/tls
-              chmod 0700 /private/tls
-              for key in tls.crt tls.key client-ca.crt; do
-                test -s "/secret-source/$key"
-                cp "/secret-source/$key" "/private/tls/$key"
-                chmod 0600 "/private/tls/$key"
-              done
-          volumeMounts:
-            - name: runtime-tls-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: runtime-tls
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-runtime-tls" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/tls" "keys" (list "tls.crt" "tls.key" "client-ca.crt") "sourceVolume" "runtime-tls-source" "destVolume" "runtime-tls") | nindent 8 }}
         {{- if .Values.networkRuntime.endpointOnboarding.existingStatusSecret }}
-        - name: prepare-endpoint-status
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/endpoint-status
-              chmod 0700 /private/endpoint-status
-              test -s /secret-source/dsn
-              cp /secret-source/dsn /private/endpoint-status/dsn
-              chmod 0600 /private/endpoint-status/dsn
-          volumeMounts:
-            - name: endpoint-status-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: endpoint-status
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-endpoint-status" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/endpoint-status" "keys" (list "dsn") "sourceVolume" "endpoint-status-source" "destVolume" "endpoint-status") | nindent 8 }}
         {{- end }}
       containers:
         - name: ingest
@@ -428,7 +397,7 @@ spec:
             - name: SOHA_INGEST_DATABASE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "soha.fullname" . }}-config
+                  name: {{ $ingestSecret }}
                   key: ingest-postgres-password
             {{- if and .Values.networkRuntime.endpointOnboarding.existingStatusSecret .Values.postgres.existingCASecret }}
             - name: PGSSLROOTCERT
@@ -488,7 +457,7 @@ spec:
       volumes:
         - name: app-config
           secret:
-            secretName: {{ include "soha.fullname" . }}-config
+            secretName: {{ $ingestSecret }}
         - name: runtime-tls
           emptyDir:
             medium: Memory

@@ -18,8 +18,12 @@
 {{- fail "dshRuntime requires config.security.protectedDurableStorage=true after all Core workers support encrypted checkpoints" }}
 {{- end }}
 {{- $coreImage := include "soha.image" . }}
-{{- if and (or .Values.dshRuntime.enabled .Values.hindsight.enabled) (regexMatch "^ghcr[.]io/opensoha/soha:v?0[.]1[.]12(@sha256:.*)?$" $coreImage) }}
-{{- fail "dshRuntime and Hindsight require a compatible Core image; set image.repository and image.tag to the validated runtime-compatible Core image" }}
+{{- if and (or .Values.dshRuntime.enabled .Values.hindsight.enabled $onboarding.enabled) (regexMatch "^ghcr[.]io/opensoha/soha:v?0[.]1[.]12(@sha256:.*)?$" $coreImage) }}
+{{- fail "dshRuntime, Hindsight, and endpointOnboarding require a compatible Core image; set image.repository and image.tag to the validated runtime-compatible Core image" }}
+{{- end }}
+{{- $rwoPersistence := and .Values.persistence.enabled (has "ReadWriteOnce" .Values.persistence.accessModes) }}
+{{- if and $rwoPersistence (gt (int .Values.replicaCount) 1) }}
+{{- fail "replicaCount > 1 cannot use ReadWriteOnce persistence; disable persistence or switch persistence.accessModes to ReadWriteMany" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -29,6 +33,10 @@ metadata:
     {{- include "soha.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if $rwoPersistence }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/component: app
@@ -41,9 +49,9 @@ spec:
         app.kubernetes.io/component: app
         {{- include "soha.selectorLabels" . | nindent 8 }}
     spec:
+      automountServiceAccountToken: {{ .Values.appHostingDynamic.enabled }}
       {{- if .Values.appHostingDynamic.enabled }}
       serviceAccountName: {{ printf "%s-app-hosting" (include "soha.fullname" . | trunc 50 | trimSuffix "-") }}
-      automountServiceAccountToken: true
       {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -56,62 +64,33 @@ spec:
         {{- if .Values.postgres.enabled }}
         - name: wait-for-postgres
           image: {{ .Values.postgres.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          command:
-            - pg_isready
-            - {{ printf "--host=%s" (include "soha.postgresServiceName" .) | quote }}
-            - {{ printf "--port=%v" .Values.postgres.port | quote }}
-            - {{ printf "--username=%s" .Values.postgres.username | quote }}
-            - {{ printf "--dbname=%s" .Values.postgres.database | quote }}
+          env:
+            - name: PGUSER
+              value: {{ .Values.postgres.username | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.postgres.database | quote }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until pg_isready --host={{ include "soha.postgresServiceName" . }} --port={{ int .Values.postgres.port }} --username="$PGUSER" --dbname="$PGDATABASE"; do
+                sleep 2
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
         {{- end }}
         {{- if .Values.config.networkIngestQuery.enabled }}
-        - name: prepare-query-tls
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/query
-              chmod 0700 /private/query
-              for key in ca.crt tls.crt tls.key; do
-                test -s "/secret-source/$key"
-                cp "/secret-source/$key" "/private/query/$key"
-                chmod 0600 "/private/query/$key"
-              done
-          volumeMounts:
-            - name: network-ingest-query-tls-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: network-ingest-query-tls
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-query-tls" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/query" "keys" (list "ca.crt" "tls.crt" "tls.key") "sourceVolume" "network-ingest-query-tls-source" "destVolume" "network-ingest-query-tls") | nindent 8 }}
         {{- end }}
         {{- if .Values.networkRuntime.endpointOnboarding.enabled }}
-        - name: prepare-endpoint-issuer
-          image: {{ include "soha.image" . | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            {{- toYaml (mergeOverwrite (deepCopy .Values.securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 12 }}
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              umask 077
-              mkdir -p /private/endpoint-issuer
-              chmod 0700 /private/endpoint-issuer
-              for key in ca.crt ca.key control-ca.crt ingest-ca.crt; do
-                test -s "/secret-source/$key"
-                cp "/secret-source/$key" "/private/endpoint-issuer/$key"
-                chmod 0600 "/private/endpoint-issuer/$key"
-              done
-          volumeMounts:
-            - name: endpoint-issuer-source
-              mountPath: /secret-source
-              readOnly: true
-            - name: endpoint-issuer
-              mountPath: /private
+        {{- include "soha.tlsStagingInitContainer" (dict "name" "prepare-endpoint-issuer" "image" (include "soha.image" .) "pullPolicy" .Values.image.pullPolicy "securityContext" .Values.securityContext "destDir" "/private/endpoint-issuer" "keys" (list "ca.crt" "ca.key" "control-ca.crt" "ingest-ca.crt") "sourceVolume" "endpoint-issuer-source" "destVolume" "endpoint-issuer") | nindent 8 }}
         {{- end }}
       {{- end }}
       containers:
@@ -285,7 +264,7 @@ spec:
         {{- end }}
         - name: app-config
           secret:
-            secretName: {{ include "soha.fullname" . }}-config
+            secretName: {{ include "soha.configSecretName" . }}
         {{- if .Values.outpostExecutor.enabled }}
         - name: outpost-executor-token
           secret:

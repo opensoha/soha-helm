@@ -94,7 +94,11 @@ class PrivateTLSRender(unittest.TestCase):
         return result.stdout.split("---")
 
     def assert_private_copy(self, doc, source, private, child, path, keys):
-        init, rest = doc.split("      initContainers:", 1)[1].split("      containers:", 1)
+        init_all, rest = doc.split("      initContainers:", 1)[1].split("      containers:", 1)
+        init = next(
+            block for block in init_all.split("\n        - name: ")
+            if f"name: {source}\n" in block and f"name: {private}\n" in block
+        )
         main, volumes = rest.split("      volumes:", 1)
         self.assertIn(f"name: {source}\n              mountPath: /secret-source", init)
         self.assertIn("readOnly: true", init)
@@ -168,8 +172,9 @@ class PrivateTLSRender(unittest.TestCase):
         values = json.loads(FIXTURE.read_text())
         docs = self.documents(values)
         chart = next(doc for doc in docs if "kind: StatefulSet" in doc)
-        raw = (Path(__file__).resolve().parents[4] / "soha/deploy/proxy-runtime/statefulset.example.yaml").read_text()
-        for doc in [chart, raw]:
+        raw_path = Path(__file__).resolve().parents[4] / "soha/deploy/proxy-runtime/statefulset.example.yaml"
+        targets = [chart] + ([raw_path.read_text()] if raw_path.exists() else [])
+        for doc in targets:
             init = self.assert_private_copy(doc, "identity-source", "identities", "identity", "/run/identity",
                 ["control.crt", "control.key", "control-ca.crt", "ingest.crt", "ingest.key", "ingest-ca.crt",
                  "ingress.crt", "ingress.key", "controller-secret"])
@@ -184,8 +189,9 @@ class PrivateTLSRender(unittest.TestCase):
     def test_persistent_state_mount_policy_and_raw_sample(self):
         docs = self.documents(json.loads(FIXTURE.read_text()))
         chart = next(doc for doc in docs if "kind: StatefulSet" in doc)
-        raw = (Path(__file__).resolve().parents[4] / "soha/deploy/proxy-runtime/statefulset.example.yaml").read_text()
-        for doc in [chart, raw]:
+        raw_path = Path(__file__).resolve().parents[4] / "soha/deploy/proxy-runtime/statefulset.example.yaml"
+        targets = [chart] + ([raw_path.read_text()] if raw_path.exists() else [])
+        for doc in targets:
             with self.subTest(source="chart" if doc == chart else "raw"):
                 pod_security = doc.split("      securityContext:\n", 1)[1].split("      initContainers:", 1)[0]
                 self.assertIn("fsGroup: 10001\n        fsGroupChangePolicy: OnRootMismatch", pod_security)

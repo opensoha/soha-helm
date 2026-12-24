@@ -84,6 +84,9 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["spdx.softwarecomposition.kubescape.io"]
+    resources: ["vulnerabilitymanifests", "vulnerabilitymanifestsummaries", "sbomsyft", "sbomsyftfiltered"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["authorization.k8s.io"]
     resources: ["subjectaccessreviews", "selfsubjectaccessreviews"]
     verbs: ["create"]
@@ -118,7 +121,7 @@ rules:
   {{- if or (has "platform.resources.delete" $allowedActions) (has "platform.helm_releases.delete" $allowedActions) $helmUpgrade }}{{- $writeVerbs = append $writeVerbs "delete" }}{{- end }}
   {{- if $writeVerbs }}
   - apiGroups: [""]
-    resources: ["configmaps", "limitranges", "namespaces", "nodes", "persistentvolumeclaims", "persistentvolumes", "pods", "replicationcontrollers", "resourcequotas", "secrets", "serviceaccounts", "services"]
+    resources: ["configmaps", "limitranges", "namespaces", "persistentvolumeclaims", "persistentvolumes", "pods", "replicationcontrollers", "resourcequotas", "serviceaccounts", "services"]
     verbs: {{ $writeVerbs | toJson }}
   - apiGroups: ["apps"]
     resources: ["daemonsets", "deployments", "replicasets", "statefulsets"]
@@ -138,14 +141,8 @@ rules:
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: {{ $writeVerbs | toJson }}
-  - apiGroups: ["admissionregistration.k8s.io"]
-    resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
-    verbs: {{ $writeVerbs | toJson }}
   - apiGroups: ["node.k8s.io"]
     resources: ["runtimeclasses"]
-    verbs: {{ $writeVerbs | toJson }}
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["clusterrolebindings", "clusterroles", "rolebindings", "roles"]
     verbs: {{ $writeVerbs | toJson }}
   - apiGroups: ["scheduling.k8s.io"]
     resources: ["priorityclasses"]
@@ -159,6 +156,26 @@ rules:
   - apiGroups: ["gateway.networking.k8s.io"]
     resources: ["backendtlspolicies", "gatewayclasses", "gateways", "grpcroutes", "httproutes", "referencegrants", "tcproutes", "tlsroutes", "udproutes"]
     verbs: {{ $writeVerbs | toJson }}
+  {{- end }}
+  {{- if has "platform.secrets.write" $allowedActions }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "update", "patch", "delete"]
+  {{- end }}
+  {{- if has "platform.nodes.manage" $allowedActions }}
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["create", "update", "patch", "delete"]
+  {{- end }}
+  {{- if has "platform.webhooks.manage" $allowedActions }}
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
+    verbs: ["create", "update", "patch", "delete"]
+  {{- end }}
+  {{- if has "platform.rbac.manage" $allowedActions }}
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterrolebindings", "clusterroles", "rolebindings", "roles"]
+    verbs: ["create", "update", "patch", "delete"]
   {{- end }}
 
   {{- range .Values.rbac.customResourceRules }}
@@ -194,8 +211,10 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ include "soha-agent.fullname" $root }}-custom-{{ $index }}
+  name: {{ include "soha-agent.fullname" $root | trunc 52 | trimSuffix "-" }}-custom-{{ $index }}
   namespace: {{ . | quote }}
+  labels:
+    {{- include "soha-agent.labels" $root | nindent 4 }}
 rules:
   - apiGroups: [{{ $rule.apiGroup | quote }}]
     resources: {{ $rule.resources | toJson }}
@@ -204,12 +223,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ include "soha-agent.fullname" $root }}-custom-{{ $index }}
+  name: {{ include "soha-agent.fullname" $root | trunc 52 | trimSuffix "-" }}-custom-{{ $index }}
   namespace: {{ . | quote }}
+  labels:
+    {{- include "soha-agent.labels" $root | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ include "soha-agent.fullname" $root }}-custom-{{ $index }}
+  name: {{ include "soha-agent.fullname" $root | trunc 52 | trimSuffix "-" }}-custom-{{ $index }}
 subjects:
   - kind: ServiceAccount
     name: {{ include "soha-agent.serviceAccountName" $root }}

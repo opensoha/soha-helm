@@ -5,22 +5,59 @@
     "image": {
       "type": "object",
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
       }
     },
-    "replicaCount": { "type": "integer", "minimum": 1 },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 1
+    },
     "secrets": {
       "type": "object",
       "properties": {
-        "controlPlaneBearerToken": { "$ref": "#/definitions/generatedSecret" },
+        "controlPlaneBearerToken": {
+          "$ref": "#/definitions/generatedSecret"
+        },
         "controlPlaneExistingSecret": {
           "type": "object",
           "properties": {
-            "name": { "type": "string" },
-            "key": { "type": "string" },
-            "revision": { "type": "string" }
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        },
+        "agentAuthBearerToken": {
+          "$ref": "#/definitions/generatedSecret"
+        },
+        "agentAuthExistingSecret": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
           }
         }
       }
@@ -28,10 +65,22 @@
     "controlPlane": {
       "type": "object",
       "properties": {
-        "baseUrl": { "type": "string", "minLength": 1 },
-        "agentId": { "type": "string", "minLength": 1 },
-        "runtimeEndpoint": { "type": "string", "minLength": 1 },
-        "workerId": { "type": "string", "minLength": 1 }
+        "baseUrl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runtimeEndpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workerId": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   },
@@ -39,8 +88,12 @@
     "generatedSecret": {
       "type": "string",
       "oneOf": [
-        { "const": "" },
-        { "minLength": 32 }
+        {
+          "const": ""
+        },
+        {
+          "minLength": 32
+        }
       ]
     }
   }

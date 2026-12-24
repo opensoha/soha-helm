@@ -12,13 +12,13 @@
 {{- if or (eq $runtimeNS $buildNS) (eq $runtimeNS .Release.Namespace) (eq $buildNS .Release.Namespace) }}{{ fail "appHostingDynamic runtime/build namespaces must be distinct and differ from the release namespace; provide pre-existing operator-provisioned namespaces" }}{{ end }}
 {{- $appSecret := trim (default "" $h.appDataExistingSecret) }}
 {{- if not $appSecret }}{{ fail "appHostingDynamic.appDataExistingSecret is required when enabled" }}{{ end }}
-{{- if or (eq $appSecret (printf "%s-config" (include "soha.fullname" .))) (eq $appSecret (trim (default "" $gw.existingSecret))) }}{{ fail "appHostingDynamic.appDataExistingSecret must be dedicated to Core and separate from the config and gateway Secrets" }}{{ end }}
+{{- if or (eq $appSecret (include "soha.configSecretName" .)) (eq $appSecret (trim (default "" $gw.existingSecret))) }}{{ fail "appHostingDynamic.appDataExistingSecret must be dedicated to Core and separate from the config and gateway Secrets" }}{{ end }}
 {{- $dsnKey := trim (default "dsn" $h.dsnKey) }}
 {{- $keyKey := trim (default "key" $h.keyKey) }}
 {{- if or (not (regexMatch "^[A-Za-z0-9._-]+$" $dsnKey)) (not (regexMatch "^[A-Za-z0-9._-]+$" $keyKey)) (eq $dsnKey $keyKey) }}{{ fail "appHostingDynamic.dsnKey and appHostingDynamic.keyKey must be distinct valid Secret key names" }}{{ end }}
 {{- if le (int64 $h.maxPoolBytes) 0 }}{{ fail "appHostingDynamic.maxPoolBytes must be positive" }}{{ end }}
 {{- $appDataCIDR := trim (default "" $h.appDataCIDR) }}
-{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}/32$" $appDataCIDR) }}{{ fail "appHostingDynamic.appDataCIDR must identify exactly one IPv4 App Data endpoint (/32)" }}{{ end }}
+{{- if not (regexMatch "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32$" $appDataCIDR) }}{{ fail "appHostingDynamic.appDataCIDR must identify exactly one IPv4 App Data endpoint (/32)" }}{{ end }}
 {{- range $key := list "buildClientImage" "nodeBaseImage" "pythonBaseImage" "registryRepository" "buildRegistrySecret" "buildkitAddress" "buildkitTLSSecret" "buildSourceOrigin" }}
 {{- if not (trim (default "" (index $h $key))) }}{{ fail (printf "appHostingDynamic.%s is required when enabled; the Soha Operator provisions the referenced resources" $key) }}{{ end }}
 {{- end }}
@@ -183,6 +183,8 @@ metadata:
     helm.sh/resource-policy: keep
   name: {{ printf "%s-private-%d" ($sa | trunc 48 | trimSuffix "-") $index }}
   namespace: {{ $peer.namespace | quote }}
+  labels:
+    {{- include "soha.labels" $ | nindent 4 }}
 spec:
   podSelector:
     matchLabels:

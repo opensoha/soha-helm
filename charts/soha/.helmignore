@@ -4,6 +4,4 @@
 __pycache__/
 *.py[cod]
 *.tgz
-artifacthub-repo.yml
-artifacthub-repo.yml.example
 tests/

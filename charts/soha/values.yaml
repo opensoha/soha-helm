@@ -43,7 +43,15 @@ postgres:
   caKey: ca.crt
   # Standard initial credential. Existing live Secret values win on upgrades.
   password: pgsql
+  storageClass: ""
   storageSize: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
 
 networkRuntime:
   # Runs network-control and high-frequency ingest outside the core Pod.
@@ -101,10 +109,17 @@ networkRuntime:
       udpPort: 3478
       annotations: {}
     podAnnotations: {}
+    secretRevision: ""
     nodeSelector: {}
     tolerations: []
     affinity: {}
-    resources: {}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   control:
     service:
       type: LoadBalancer
@@ -121,12 +136,20 @@ networkRuntime:
     password: pgsql
     storageClass: ""
     storageSize: 10Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
 
 config:
   # These values are rendered into the control-plane config.yaml. Changing the
   # rendered file with helm upgrade rolls the control-plane Pods.
   loggerLevel: info
   loggerFormat: json
+  accessUrl: ""
   basePath: /api/v1
   idleTimeout: 120s
   maxHeaderBytes: 1048576
@@ -143,7 +166,6 @@ config:
     cli:
       enabled: false
       publicURL: ""
-      allowPassword: true
       deviceTTL: 5m
       pollInterval: 5s
       accessTTL: 15m
@@ -154,6 +176,10 @@ config:
       activeGrantLimit: 1000
       sourceAttemptLimit: 20
       userAttemptLimit: 5
+    loginVerification:
+      sliderEnabled: true
+    login:
+      autoRedirectSingleProvider: false
     enableDevAuth: false
     adminUserId: 67d90df8-9de4-4a7b-b3f8-86cd36f899e2
     adminName: OpenSoha
@@ -182,6 +208,8 @@ config:
     maxResponseBytes: 1048576
   modules:
     # Module and feature values are startup configuration for the packaged image.
+    home:
+      enabled: true
     delivery:
       enabled: true
     monitoring:
@@ -200,9 +228,18 @@ config:
       enabled: false
     cmdb:
       enabled: false
+    asset:
+      enabled: false
   swaggerEnabled: false
   mcpEnabled: true
+  plugins:
+    repository:
+      previewSigningKey: ""
+  kubernetes:
+    readCacheMode: informer
   aiGateway:
+    relay:
+      allowPrivateUpstreamHosts: false
     rateLimit:
       backend: postgres
       redis:
@@ -215,6 +252,8 @@ config:
         timeout: 500ms
   seedDefaults: true
   security:
+    # When true, chart rendering fails if public placeholder defaults remain in use.
+    requireExplicitSecrets: false
     # Public project default. Override before storing production credentials.
     # Changing this key requires migrating data encrypted with the old key.
     # Keep this value identical across all control-plane replicas.
@@ -222,6 +261,14 @@ config:
     # Enable after all Core workers support encrypted checkpoints. Required by dsh.
     protectedDurableStorage: false
     secretProvider: ""
+    vaultKV2:
+      address: ""
+      token: ""
+      namespace: ""
+      timeout: 10s
+      maxResponseBytes: 2097152
+    webauthnRPID: ""
+    webauthnOrigins: []
 
 resources:
   requests:

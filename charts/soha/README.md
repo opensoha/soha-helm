@@ -175,7 +175,6 @@ config:
     cli:
       enabled: true
       publicURL: https://soha.example.com
-      allowPassword: false
       accessTTL: 15m
       idleTTL: 168h
       absoluteTTL: 720h

@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "soha-agent.fullname" . }}-state
+  name: {{ include "soha-agent.pvcName" . }}
 {{- if eq .Values.mode "outpost" }}
   annotations:
     helm.sh/resource-policy: keep

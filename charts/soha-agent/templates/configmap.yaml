@@ -9,7 +9,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "soha-agent.fullname" . }}-config
+  name: {{ include "soha-agent.configMapName" . }}
   labels:
     {{- include "soha-agent.labels" . | nindent 4 }}
 data:

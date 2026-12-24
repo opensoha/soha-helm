@@ -2,7 +2,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ include "soha-hermes-agent.fullname" . }}-runtime
+  name: {{ include "soha-hermes-agent.pvcName" . }}
   labels:
     {{- include "soha-hermes-agent.labels" . | nindent 4 }}
 spec:

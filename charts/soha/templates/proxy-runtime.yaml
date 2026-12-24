@@ -11,6 +11,8 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $c.name }}-identities
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 data:
 {{- range $m := $c.members }}
   {{ $m.instanceId }}: {{ $m.runtimeId | quote }}
@@ -20,6 +22,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $c.name }}-members
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   clusterIP: None
   selector:
@@ -32,6 +36,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $c.name }}
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   type: {{ $c.serviceType }}
   selector:
@@ -45,6 +51,8 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: {{ $c.name }}
+  labels:
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   replicas: {{ $c.replicas }}
   serviceName: {{ $c.name }}-members
@@ -60,9 +68,13 @@ spec:
       labels:
         soha-proxy-runtime: {{ $c.name }}
       annotations:
-        checksum/config: {{ $c | toJson | sha256sum | quote }}
+        checksum/config: {{ omit $c "replicas" | toJson | sha256sum | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         runAsUser: 10001
         runAsGroup: 10001

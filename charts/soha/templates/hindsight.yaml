@@ -4,6 +4,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: hindsight
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   replicas: 1
   strategy: {type: Recreate}
@@ -14,12 +17,16 @@ spec:
       labels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: hindsight}
     spec:
       automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: api
           image: {{ .Values.hindsight.image | quote }}
           command: [/app/api/.venv/bin/python, /run/deploy/start.py]
-          securityContext: &security
+          securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
@@ -39,7 +46,10 @@ spec:
         - name: gateway
           image: {{ .Values.hindsight.image | quote }}
           command: [/app/api/.venv/bin/python, /run/deploy/gateway.py]
-          securityContext: *security
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
           env:
             - {name: SOHA_HINDSIGHT_TOKEN_FILE, value: /run/hindsight-secrets/service-token}
           ports: [{name: http, containerPort: 8889}]
@@ -54,6 +64,11 @@ spec:
                 - 'import urllib.request,pathlib; r=urllib.request.Request("http://127.0.0.1:8889/health",headers={"Authorization":"Bearer "+pathlib.Path("/run/hindsight-secrets/service-token").read_text().strip()}); urllib.request.urlopen(r,timeout=3).close()'
             timeoutSeconds: 5
             periodSeconds: 15
+          livenessProbe:
+            tcpSocket:
+              port: http
+            timeoutSeconds: 3
+            periodSeconds: 20
           volumeMounts:
             - {name: deploy, mountPath: /run/deploy, readOnly: true}
             - {name: gateway-secret, mountPath: /run/hindsight-secrets, readOnly: true}
@@ -80,6 +95,9 @@ apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
+  labels:
+    app.kubernetes.io/component: hindsight
+    {{- include "soha.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
   selector: {app.kubernetes.io/instance: {{ .Release.Name | quote }}, app.kubernetes.io/component: hindsight}

@@ -11,6 +11,7 @@ on:
       - "artifacthub-repo.yml"
       - "index.html"
       - "logo.svg"
+      - "README.md"
       - "charts/**"
       - "scripts/**"
   workflow_dispatch:
@@ -121,6 +122,15 @@ jobs:
           soha-hermes-agent|ghcr.io/opensoha/soha-hermes-agent|v
           soha-operator|ghcr.io/opensoha/soha-operator|
           EOF
+          python3 - <<'PY'
+          import subprocess, yaml
+          from pathlib import Path
+          obs = yaml.safe_load(Path("charts/soha-observability/values.yaml").read_text())
+          for section in ("collector", "loki"):
+              img = obs[section]["image"]
+              ref = f"{img['repository']}:{img['tag']}"
+              subprocess.run(["docker", "manifest", "inspect", ref], check=True, stdout=subprocess.DEVNULL)
+          PY
       - name: Release Helm charts
         uses: helm/chart-releaser-action@v1.7.0
         with:

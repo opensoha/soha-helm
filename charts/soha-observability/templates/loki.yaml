@@ -1,8 +1,8 @@
-{{- if eq .Values.profile "starter" }}
+{{- if include "soha-observability.lokiEnabled" . }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "soha-observability.fullname" . }}-loki
+  name: {{ include "soha-observability.lokiName" . }}
   labels:
     {{- include "soha-observability.labels" . | nindent 4 }}
     app.kubernetes.io/component: loki
@@ -18,7 +18,7 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "soha-observability.fullname" . }}-loki
+  name: {{ include "soha-observability.lokiName" . }}
   labels:
     {{- include "soha-observability.labels" . | nindent 4 }}
     app.kubernetes.io/component: loki
@@ -83,14 +83,20 @@ spec:
               readOnly: true
             - name: data
               mountPath: /var/loki
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
-            name: {{ include "soha-observability.fullname" . }}-config
+            name: {{ include "soha-observability.configMapName" . }}
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
-            claimName: {{ include "soha-observability.fullname" . }}-loki
+            claimName: {{ include "soha-observability.lokiName" . }}
           {{- else }}
           emptyDir: {}
           {{- end }}

@@ -2,21 +2,36 @@
 {{- $r := .Values.networkRuntime.relay }}
 {{- $tlsSecret := trim (default "" $r.tls.existingSecret) }}
 {{- $ticketSecret := trim (default "" $r.ticketVerifier.existingSecret) }}
+{{- $coreConfigSecret := include "soha.configSecretName" . }}
 {{- if not $tlsSecret }}
 {{- fail "networkRuntime.relay.tls.existingSecret is required when networkRuntime.relay.enabled=true" }}
 {{- end }}
 {{- if not $ticketSecret }}
 {{- fail "networkRuntime.relay.ticketVerifier.existingSecret is required when networkRuntime.relay.enabled=true" }}
 {{- end }}
+{{- if or (eq $tlsSecret $coreConfigSecret) (eq $ticketSecret $coreConfigSecret) }}
+{{- fail "networkRuntime.relay Secrets must be dedicated and separate from the control-plane config Secret" }}
+{{- end }}
 {{- $certKey := trim (default "tls.crt" $r.tls.certKey) }}
 {{- $keyKey := trim (default "tls.key" $r.tls.keyKey) }}
+{{- if eq $certKey $keyKey }}
+{{- fail "networkRuntime.relay.tls.certKey and keyKey must be distinct" }}
+{{- end }}
 {{- $ticketKey := trim (default "ticket-public.pem" $r.ticketVerifier.publicKeyKey) }}
 {{- $tlsPort := int $r.listen.tlsTcpPort }}
 {{- $udpPort := int $r.listen.udpPort }}
 {{- $healthPort := int $r.listen.healthPort }}
 {{- $enableUdp := $r.listen.enableUdp }}
+{{- if or (eq $tlsPort $healthPort) (and $enableUdp (or (eq $udpPort $healthPort) (eq $udpPort $tlsPort))) }}
+{{- fail "networkRuntime.relay listen ports must not collide" }}
+{{- end }}
 {{- $name := include "soha.networkRelayName" . }}
-{{- $imageTag := default (printf "v%s" (trimPrefix "v" .Chart.AppVersion)) $r.image.tag }}
+{{- $imageTag := default (printf "v%s" (trimPrefix "v" .Chart.AppVersion)) (trim (default "" $r.image.tag)) }}
+{{- if regexMatch "^v?0[.]1[.]12(@sha256:.*)?$" $imageTag }}
+{{- fail "networkRuntime.relay requires a compatible relay image; set networkRuntime.relay.image.tag to a tested build (not v0.1.12)" }}
+{{- end }}
+{{- $imageRef := ternary (printf "%s@%s" $r.image.repository $imageTag) (printf "%s:%s" $r.image.repository $imageTag) (hasPrefix "sha256:" $imageTag) }}
+{{- $secretRevision := trim (default "" $r.secretRevision) }}
 {{- $rate := $r.rateLimit }}
 {{- $checksumPayload := dict
   "image" (dict "repository" $r.image.repository "tag" $imageTag)
@@ -24,7 +39,7 @@
   "tls" (dict "existingSecret" $tlsSecret "certKey" $certKey "keyKey" $keyKey)
   "ticketVerifier" (dict "existingSecret" $ticketSecret "publicKeyKey" $ticketKey)
   "rateLimit" (dict "maxPacketsPerSecond" (int $rate.maxPacketsPerSecond) "maxBytesPerSecond" (int $rate.maxBytesPerSecond) "maxPairs" (int $rate.maxPairs))
-  "service" (dict "type" $r.service.type "tlsTcpPort" (int $r.service.tlsTcpPort) "udpPort" (int $r.service.udpPort) "annotations" (default dict $r.service.annotations))
+  "secretRevision" $secretRevision
 }}
 apiVersion: apps/v1
 kind: Deployment
@@ -43,7 +58,10 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ $checksumPayload | toJson | sha256sum | quote }}
-        {{- with $r.podAnnotations }}
+        {{- if $secretRevision }}
+        soha.io/network-relay-secret-revision: {{ $secretRevision | quote }}
+        {{- end }}
+        {{- with omit $r.podAnnotations "checksum/config" "soha.io/network-relay-secret-revision" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
@@ -65,7 +83,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: network-relay
-          image: {{ printf "%s:%s" $r.image.repository $imageTag | quote }}
+          image: {{ $imageRef | quote }}
           imagePullPolicy: {{ $r.image.pullPolicy }}
           securityContext:
             runAsNonRoot: true

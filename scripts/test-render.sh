@@ -43,16 +43,23 @@ helm template soha "$root_dir/charts/soha" \
 helm template soha "$root_dir/charts/soha" \
   --set-string config.idleTimeout=180s >"$restart_render"
 helm template soha "$root_dir/charts/soha" \
-  --set replicaCount=2 >"$replica_render"
+  --set replicaCount=2 \
+  --set persistence.enabled=false >"$replica_render"
+if helm template soha "$root_dir/charts/soha" \
+  --set replicaCount=2 >"$tmp_dir/invalid-rwo-replica.yaml" 2>/dev/null; then
+  echo "ReadWriteOnce persistence unexpectedly allowed replicaCount=2" >&2; exit 1
+fi
 cli_render="$tmp_dir/cli.yaml"
 helm template soha "$root_dir/charts/soha" \
   --set replicaCount=2 \
+  --set persistence.enabled=false \
   --set config.auth.cli.enabled=true \
-  --set config.auth.cli.allowPassword=false \
   --set-string config.auth.cli.publicURL=https://soha.example.com/team \
   >"$cli_render"
 grep -q 'public_url: "https://soha.example.com/team"' "$cli_render"
-grep -q 'allow_password: false' "$cli_render"
+if grep -q 'allow_password:' "$cli_render"; then
+  echo "removed config.auth.cli.allowPassword still rendered" >&2; exit 1
+fi
 grep -q 'absolute_ttl: "720h"' "$cli_render"
 if helm template soha "$root_dir/charts/soha" --set config.auth.cli.enabled=true \
   >"$tmp_dir/invalid-cli.yaml" 2>/dev/null; then
@@ -177,8 +184,12 @@ if grep -Fq 'soha.io/control-plane-secret-revision:' "$hermes_external_render"; 
   exit 1
 fi
 for manifest in "$hermes_external_render" "$hermes_external_v1" "$hermes_external_v2"; do
-  grep -Fq 'name: soha-config' "$manifest"
-  grep -Fq 'key: execution-runner-token' "$manifest"
+  grep -Fq 'name: "soha-config"' "$manifest"
+  grep -Fq 'key: "execution-runner-token"' "$manifest"
+  if grep -q 'SOHA_AGENT_AUTH_BEARER_TOKEN' "$manifest"; then
+    echo "Hermes unexpectedly reused execution-runner-token for SOHA_AGENT_AUTH_BEARER_TOKEN" >&2
+    exit 1
+  fi
   if grep -q '^kind: Secret$' "$manifest"; then
     echo "An externally managed Hermes token unexpectedly rendered a Secret" >&2
     exit 1
@@ -709,7 +720,81 @@ python3 "$root_dir/charts/soha/tests/test_outpost_render.py"
 python3 "$root_dir/charts/soha/tests/test_proxy_render.py"
 
 python3 "$root_dir/charts/soha/tests/test_radius_render.py"
+python3 "$root_dir/charts/soha/tests/test_network_relay_render.py"
+python3 "$root_dir/charts/soha/tests/test_endpoint_onboarding_render.py"
 python3 "$root_dir/scripts/test-core-deployment.py"
+
+# Hardening checks: isolated runtime Secrets, vault_kv2, requireExplicitSecrets,
+# RBAC split, observability NetworkPolicy/checkpoints/memory_limiter, operator guards,
+# and 63-char DNS-1123 name truncation across all 5 charts.
+if awk '/^  name: soha-network-control-config$/,/^---$/' "$network_runtime_render" | grep -q 'credential_encryption_key\|webhook_token\|execution_runner_token\|jwt:'; then
+  echo "network-control Secret leaked Core auth/encryption/runner secrets" >&2; exit 1
+fi
+if awk '/^  name: soha-ingest-config$/,/^---$/' "$network_runtime_render" | grep -q 'credential_encryption_key\|webhook_token\|execution_runner_token\|^  postgres-password:\|jwt:'; then
+  echo "ingest Secret leaked Core database/auth/encryption/runner secrets" >&2; exit 1
+fi
+if helm template soha "$root_dir/charts/soha" --set config.security.requireExplicitSecrets=true >"$tmp_dir/explicit-sec.yaml" 2>/dev/null; then
+  echo "requireExplicitSecrets=true accepted public placeholder defaults" >&2; exit 1
+fi
+if helm template soha "$root_dir/charts/soha" --set-string config.security.secretProvider=vault_kv2 >"$tmp_dir/invalid-vault.yaml" 2>/dev/null; then
+  echo "vault_kv2 accepted missing address/token" >&2; exit 1
+fi
+helm template soha "$root_dir/charts/soha" \
+  --set-string config.security.secretProvider=vault_kv2 \
+  --set-string config.security.vaultKV2.address=https://vault.example.com \
+  --set-string config.security.vaultKV2.token=test-vault-token >"$tmp_dir/valid-vault.yaml"
+grep -q 'vault_kv2:' "$tmp_dir/valid-vault.yaml"
+grep -q 'address: "https://vault.example.com"' "$tmp_dir/valid-vault.yaml"
+grep -q 'spdx.softwarecomposition.kubescape.io' "$agent_render"
+if awk '/resources: \["mutatingwebhookconfigurations", "validatingwebhookconfigurations"\]/{getline; print}' "$agent_render" | grep -q 'create\|update\|patch\|delete'; then
+  echo "default soha-agent ClusterRole granted webhook write verbs" >&2; exit 1
+fi
+if awk '/resources: \["clusterrolebindings", "clusterroles", "rolebindings", "roles"\]/{getline; print}' "$agent_render" | grep -q 'create\|update\|patch\|delete'; then
+  echo "default soha-agent ClusterRole granted RBAC write verbs" >&2; exit 1
+fi
+if awk '/resources: \["nodes"\]/{getline; print}' "$agent_render" | grep -q 'create\|delete'; then
+  echo "default soha-agent ClusterRole granted node create/delete verbs" >&2; exit 1
+fi
+grep -q 'kind: NetworkPolicy' "$observability_render"
+grep -q 'file_storage/checkpoints:' "$observability_render"
+helm template soha-observability "$root_dir/charts/soha-observability" \
+  --set collector.resources.limits.memory=1Gi \
+  | grep -q 'limit_mib: 768'
+helm template soha-observability "$root_dir/charts/soha-observability" \
+  --set loki.enabled=false \
+  --set-string collector.destination.endpoint=https://loki.example.com/otlp \
+  >"$tmp_dir/obs-no-loki.yaml"
+if grep -q 'kind: Deployment\|kind: NetworkPolicy\|kind: PersistentVolumeClaim' "$tmp_dir/obs-no-loki.yaml"; then
+  echo "loki.enabled=false still rendered in-cluster Loki resources" >&2; exit 1
+fi
+if helm template soha-operator "$root_dir/charts/soha-operator" \
+  --set replicaCount=2 --set leaderElection=false >"$tmp_dir/invalid-op.yaml" 2>/dev/null; then
+  echo "soha-operator accepted replicaCount=2 without leaderElection" >&2; exit 1
+fi
+helm template soha-operator "$root_dir/charts/soha-operator" \
+  --set-string 'watchNamespace=team-a\,team-b' \
+  | grep -q -- '--watch-namespace=team-a,team-b'
+long_name=abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk
+for chart in soha soha-agent soha-hermes-agent soha-observability soha-operator; do
+  helm template "$chart" "$root_dir/charts/$chart" \
+    --set-string fullnameOverride="$long_name" >"$tmp_dir/long-$chart.yaml"
+  python3 - "$tmp_dir/long-$chart.yaml" <<'PY'
+import sys, re
+text = open(sys.argv[1]).read()
+for doc in text.split("\n---\n"):
+    kind_m = re.search(r"^kind:\s*(\S+)", doc, re.M)
+    meta_m = re.search(r"^metadata:\n((?:  .*\n)+)", doc, re.M)
+    if not kind_m or not meta_m:
+        continue
+    kind = kind_m.group(1)
+    if kind in ("CustomResourceDefinition", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"):
+        continue
+    name_m = re.search(r"^  name:\s*\"?([^\s\"]+)\"?", meta_m.group(1), re.M)
+    if name_m:
+        name = name_m.group(1)
+        assert len(name) <= 63, f"{kind} name exceeds 63 chars ({len(name)}): {name}"
+PY
+done
 
 # Optional service assets preserve default rendering and reject missing inputs.
 sh "$root_dir/scripts/test-optional-runtimes.sh"

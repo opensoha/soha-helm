@@ -22,24 +22,36 @@ app.kubernetes.io/name: {{ include "soha.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "soha.configSecretName" -}}
+{{- printf "%s-config" (include "soha.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "soha.postgresServiceName" -}}
-{{- printf "%s-postgres" (include "soha.fullname" .) -}}
+{{- printf "%s-postgres" (include "soha.fullname" . | trunc 49 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "soha.networkControlName" -}}
-{{- printf "%s-network-control" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-network-control" (include "soha.fullname" . | trunc 47 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha.networkControlConfigSecretName" -}}
+{{- printf "%s-config" (include "soha.networkControlName" . | trunc 56 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "soha.ingestName" -}}
-{{- printf "%s-ingest" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-ingest" (include "soha.fullname" . | trunc 56 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha.ingestConfigSecretName" -}}
+{{- printf "%s-config" (include "soha.ingestName" . | trunc 56 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "soha.ingestPostgresName" -}}
-{{- printf "%s-ingest-postgres" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-ingest-postgres" (include "soha.fullname" . | trunc 42 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "soha.networkRelayName" -}}
-{{- printf "%s-network-relay" (include "soha.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-network-relay" (include "soha.fullname" . | trunc 49 | trimSuffix "-") -}}
 {{- end -}}
 
 {{- define "soha.postgresHost" -}}
@@ -51,7 +63,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "soha.persistenceClaimName" -}}
-{{- default (printf "%s-data" (include "soha.fullname" .)) .Values.persistence.existingClaim -}}
+{{- default (printf "%s-data" (include "soha.fullname" . | trunc 58 | trimSuffix "-")) .Values.persistence.existingClaim -}}
 {{- end -}}
 
 {{- define "soha.image" -}}
@@ -60,7 +72,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "soha.existingConfig" -}}
-{{- $secretName := printf "%s-config" (include "soha.fullname" .) -}}
+{{- $secretName := include "soha.configSecretName" . -}}
 {{- $secret := lookup "v1" "Secret" .Release.Namespace $secretName -}}
 {{- if and $secret (hasKey (default dict $secret.data) "config.yaml") -}}
 {{- index $secret.data "config.yaml" | b64dec -}}
@@ -70,7 +82,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "soha.postgresPassword" -}}
-{{- $secretName := printf "%s-config" (include "soha.fullname" .) -}}
+{{- $secretName := include "soha.configSecretName" . -}}
 {{- $secret := lookup "v1" "Secret" .Release.Namespace $secretName -}}
 {{- $secretData := dict -}}
 {{- if $secret -}}
@@ -86,33 +98,56 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (not .Values.postgres.enabled) (not (trim (default "" .Values.postgres.password))) (not $existing) -}}
 {{- fail "postgres.password is required on first install when postgres.enabled=false" -}}
 {{- end -}}
-{{- include "soha.persistedCredentialValue" (dict "name" "postgres.password" "value" .Values.postgres.password "existing" $existing) -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "postgres.password" "value" .Values.postgres.password "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
 {{- end -}}
 
 {{- define "soha.ingestPostgresPassword" -}}
-{{- $secretName := printf "%s-config" (include "soha.fullname" .) -}}
-{{- $secret := lookup "v1" "Secret" .Release.Namespace $secretName -}}
+{{- $ingestSecret := lookup "v1" "Secret" .Release.Namespace (include "soha.ingestConfigSecretName" .) -}}
 {{- $existing := "" -}}
+{{- if and $ingestSecret (hasKey (default dict $ingestSecret.data) "ingest-postgres-password") -}}
+{{- $existing = index $ingestSecret.data "ingest-postgres-password" | b64dec -}}
+{{- end -}}
+{{- if not $existing -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "soha.configSecretName" .) -}}
 {{- if and $secret (hasKey (default dict $secret.data) "ingest-postgres-password") -}}
 {{- $existing = index $secret.data "ingest-postgres-password" | b64dec -}}
 {{- end -}}
-{{- include "soha.persistedCredentialValue" (dict "name" "networkRuntime.ingestPostgres.password" "value" .Values.networkRuntime.ingestPostgres.password "existing" $existing) -}}
+{{- end -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "networkRuntime.ingestPostgres.password" "value" .Values.networkRuntime.ingestPostgres.password "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
 {{- end -}}
 
 {{- define "soha.adminPassword" -}}
 {{- $existing := dig "auth" "dev_principal" "password" "" (include "soha.existingConfig" . | fromYaml) -}}
-{{- include "soha.persistedCredentialValue" (dict "name" "config.auth.adminPassword" "value" .Values.config.auth.adminPassword "existing" $existing) -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "config.auth.adminPassword" "value" .Values.config.auth.adminPassword "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
 {{- end -}}
 
 {{/* Reuse installation identity across upgrades and replica rollouts. */}}
 {{- define "soha.jwtSecret" -}}
 {{- $existing := dig "auth" "jwt" "secret" "" (include "soha.existingConfig" . | fromYaml) -}}
-{{- include "soha.persistedCredentialValue" (dict "name" "config.auth.jwtSecret" "value" .Values.config.auth.jwtSecret "existing" $existing) -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "config.auth.jwtSecret" "value" .Values.config.auth.jwtSecret "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
 {{- end -}}
 
 {{- define "soha.credentialEncryptionKey" -}}
 {{- $existing := dig "security" "credential_encryption_key" "" (include "soha.existingConfig" . | fromYaml) -}}
-{{- include "soha.persistedCredentialValue" (dict "name" "config.security.credentialEncryptionKey" "value" .Values.config.security.credentialEncryptionKey "existing" $existing) -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "config.security.credentialEncryptionKey" "value" .Values.config.security.credentialEncryptionKey "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
+{{- end -}}
+
+{{- define "soha.executionRunnerToken" -}}
+{{- $secretName := include "soha.configSecretName" . -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace $secretName -}}
+{{- $existing := "" -}}
+{{- if and $secret (hasKey (default dict $secret.data) "execution-runner-token") -}}
+{{- $existing = index $secret.data "execution-runner-token" | b64dec -}}
+{{- end -}}
+{{- if not $existing -}}
+{{- $existing = dig "runtime" "execution_runner_token" "" (include "soha.existingConfig" . | fromYaml) -}}
+{{- end -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "config.runtime.executionRunnerToken" "value" .Values.config.runtime.executionRunnerToken "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
+{{- end -}}
+
+{{- define "soha.webhookToken" -}}
+{{- $existing := dig "monitoring" "webhook_token" "" (include "soha.existingConfig" . | fromYaml) -}}
+{{- include "soha.persistedCredentialValue" (dict "name" "config.monitoring.webhookToken" "value" .Values.config.monitoring.webhookToken "existing" $existing "requireExplicit" .Values.config.security.requireExplicitSecrets) -}}
 {{- end -}}
 
 {{/* Parse the chart's integer ms/s/m/h duration syntax, in seconds. Core treats
@@ -145,10 +180,31 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{/* Keep the Secret payload and Deployment checksum on one rendered source. */}}
 {{- define "soha.appConfig" -}}
 {{- include "soha.validateCLIAuth" . -}}
+{{- $secretProvider := trim (default "" .Values.config.security.secretProvider) -}}
+{{- $vault := default dict .Values.config.security.vaultKV2 -}}
+{{- $vaultAddr := trim (default "" $vault.address) -}}
+{{- $vaultToken := trim (default "" $vault.token) -}}
+{{- $vaultNS := trim (default "" $vault.namespace) -}}
+{{- if and (eq $secretProvider "") (or $vaultAddr $vaultToken $vaultNS) -}}
+{{- fail "config.security.secretProvider must be vault_kv2 when config.security.vaultKV2 is configured" -}}
+{{- end -}}
+{{- if and (ne $secretProvider "") (ne $secretProvider "vault_kv2") -}}
+{{- fail "config.security.secretProvider must be empty or vault_kv2" -}}
+{{- end -}}
+{{- if and (eq $secretProvider "vault_kv2") (or (not $vaultAddr) (not $vaultToken)) -}}
+{{- fail "config.security.vaultKV2.address and config.security.vaultKV2.token are required when secretProvider=vault_kv2" -}}
+{{- end -}}
+{{- $previewKey := default "" (dig "plugins" "repository" "previewSigningKey" "" .Values.config) -}}
+{{- if and $previewKey (lt (len $previewKey) 32) -}}
+{{- fail "config.plugins.repository.previewSigningKey must contain at least 32 bytes" -}}
+{{- end -}}
 app:
   name: soha
 http:
   addr: :8080
+  {{- with trim (default "" .Values.config.accessUrl) }}
+  access_url: {{ . | quote }}
+  {{- end }}
   base_path: {{ .Values.config.basePath | quote }}
   read_timeout: 15s
   write_timeout: 15s
@@ -170,7 +226,7 @@ logger:
   level: {{ .Values.config.loggerLevel | quote }}
   format: {{ .Values.config.loggerFormat | quote }}
 runtime:
-  execution_runner_token: {{ .Values.config.runtime.executionRunnerToken | quote }}
+  execution_runner_token: {{ include "soha.executionRunnerToken" . | quote }}
 {{- if .Values.proxyProbeProfiles }}
   proxy_probe_profiles:
 {{- range .Values.proxyProbeProfiles }}
@@ -297,7 +353,6 @@ auth:
   cli:
     enabled: {{ .Values.config.auth.cli.enabled }}
     public_url: {{ .Values.config.auth.cli.publicURL | quote }}
-    allow_password: {{ .Values.config.auth.cli.allowPassword }}
     device_ttl: {{ .Values.config.auth.cli.deviceTTL | quote }}
     poll_interval: {{ .Values.config.auth.cli.pollInterval | quote }}
     access_ttl: {{ .Values.config.auth.cli.accessTTL | quote }}
@@ -308,6 +363,14 @@ auth:
     active_grant_limit: {{ int .Values.config.auth.cli.activeGrantLimit }}
     source_attempt_limit: {{ int .Values.config.auth.cli.sourceAttemptLimit }}
     user_attempt_limit: {{ int .Values.config.auth.cli.userAttemptLimit }}
+  {{- if hasKey .Values.config.auth "loginVerification" }}
+  login_verification:
+    slider_enabled: {{ .Values.config.auth.loginVerification.sliderEnabled }}
+  {{- end }}
+  {{- if hasKey .Values.config.auth "login" }}
+  login:
+    auto_redirect_single_provider: {{ .Values.config.auth.login.autoRedirectSingleProvider }}
+  {{- end }}
   enable_dev_auth: {{ .Values.config.auth.enableDevAuth }}
   dev_principal:
     user_id: {{ .Values.config.auth.adminUserId | quote }}
@@ -323,28 +386,9 @@ auth:
     secret: {{ include "soha.jwtSecret" . | quote }}
     access_ttl: {{ .Values.config.auth.accessTTL | quote }}
     refresh_ttl: {{ .Values.config.auth.refreshTTL | quote }}
-{{- with .Values.config.auth.oidc }}
-  # Deprecated compatibility input. Configure login providers in Settings Center.
-  oidc:
-    enabled: {{ .enabled }}
-    provider_name: {{ .providerName | quote }}
-    issuer: {{ .issuer | quote }}
-    client_id: {{ .clientId | quote }}
-    client_secret: {{ .clientSecret | quote }}
-    redirect_url: {{ .redirectUrl | quote }}
-    frontend_redirect_url: {{ .frontendRedirectUrl | quote }}
-    scopes:
-{{- range .scopes }}
-      - {{ . | quote }}
-{{- end }}
-    default_roles:
-{{- range .defaultRoles }}
-      - {{ . | quote }}
-{{- end }}
-{{- end }}
 monitoring:
   enabled: {{ .Values.config.monitoring.enabled }}
-  webhook_token: {{ .Values.config.monitoring.webhookToken | quote }}
+  webhook_token: {{ include "soha.webhookToken" . | quote }}
 {{- if .Values.config.networkIngestQuery.enabled }}
 network_ingest_query:
   url: {{ .Values.config.networkIngestQuery.url | quote }}
@@ -360,7 +404,16 @@ swagger:
   path: /swagger/*any
 mcp:
   enabled: {{ .Values.config.mcpEnabled }}
+{{- if $previewKey }}
+plugins:
+  repository:
+    preview_signing_key: {{ $previewKey | quote }}
+{{- end }}
 ai_gateway:
+  {{- if hasKey .Values.config.aiGateway "relay" }}
+  relay:
+    allow_private_upstream_hosts: {{ .Values.config.aiGateway.relay.allowPrivateUpstreamHosts }}
+  {{- end }}
   rate_limit:
     backend: {{ .Values.config.aiGateway.rateLimit.backend | quote }}
     redis:
@@ -372,6 +425,10 @@ ai_gateway:
       key_prefix: {{ .Values.config.aiGateway.rateLimit.redis.keyPrefix | quote }}
       timeout: {{ .Values.config.aiGateway.rateLimit.redis.timeout | quote }}
 modules:
+  {{- if hasKey .Values.config.modules "home" }}
+  home:
+    enabled: {{ .Values.config.modules.home.enabled }}
+  {{- end }}
   delivery:
     enabled: {{ .Values.config.modules.delivery.enabled }}
   monitoring:
@@ -390,10 +447,29 @@ modules:
     enabled: {{ .Values.config.modules.security.enabled }}
   cmdb:
     enabled: {{ .Values.config.modules.cmdb.enabled }}
+  {{- if hasKey .Values.config.modules "asset" }}
+  asset:
+    enabled: {{ .Values.config.modules.asset.enabled }}
+  {{- end }}
 security:
   credential_encryption_key: {{ include "soha.credentialEncryptionKey" . | quote }}
   protected_durable_storage: {{ .Values.config.security.protectedDurableStorage }}
-  secret_provider: {{ .Values.config.security.secretProvider | quote }}
+  secret_provider: {{ $secretProvider | quote }}
+  {{- if eq $secretProvider "vault_kv2" }}
+  vault_kv2:
+    address: {{ $vaultAddr | quote }}
+    token: {{ $vaultToken | quote }}
+    namespace: {{ $vaultNS | quote }}
+    timeout: {{ default "10s" $vault.timeout | quote }}
+    max_response_bytes: {{ int (default 2097152 $vault.maxResponseBytes) }}
+  {{- end }}
+  {{- with trim (default "" .Values.config.security.webauthnRPID) }}
+  webauthn_rp_id: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.config.security.webauthnOrigins }}
+  webauthn_origins:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- if .Values.outpostExecutor.enabled }}
   outpost_signing_key_id: {{ .Values.outpostExecutor.signingKey.keyId | quote }}
   outpost_signing_private_key: "${SOHA_OUTPOST_SIGNING_PRIVATE_KEY}"
@@ -402,6 +478,101 @@ bootstrap:
   seed_defaults: {{ .Values.config.seedDefaults }}
 kubernetes:
   clusters: []
+  {{- if hasKey .Values.config "kubernetes" }}
+  read_cache_mode: {{ default "informer" .Values.config.kubernetes.readCacheMode | quote }}
+  {{- end }}
+{{- end -}}
+
+{{- define "soha.networkControlConfig" -}}
+app:
+  name: soha-network-control
+http:
+  addr: :8082
+  base_path: {{ .Values.config.basePath | quote }}
+  idle_timeout: {{ .Values.config.idleTimeout | quote }}
+  max_header_bytes: {{ int .Values.config.maxHeaderBytes }}
+logger:
+  level: {{ .Values.config.loggerLevel | quote }}
+  format: {{ .Values.config.loggerFormat | quote }}
+database:
+  driver: postgres
+  host: {{ include "soha.postgresHost" . | quote }}
+  port: {{ .Values.postgres.port }}
+  name: {{ .Values.postgres.database | quote }}
+  user: {{ .Values.postgres.username | quote }}
+  password: {{ include "soha.postgresPassword" . | quote }}
+  sslmode: {{ .Values.postgres.sslMode | quote }}
+  max_open_conns: 20
+  max_idle_conns: 10
+  conn_max_lifetime: 1h
+{{- end -}}
+
+{{- define "soha.networkControlConfigChecksum" -}}
+{{- include "soha.networkControlConfig" . | sha256sum -}}
+{{- end -}}
+
+{{- define "soha.ingestConfig" -}}
+app:
+  name: soha-ingest
+http:
+  addr: :8083
+  base_path: {{ .Values.config.basePath | quote }}
+  idle_timeout: {{ .Values.config.idleTimeout | quote }}
+  max_header_bytes: {{ int .Values.config.maxHeaderBytes }}
+logger:
+  level: {{ .Values.config.loggerLevel | quote }}
+  format: {{ .Values.config.loggerFormat | quote }}
+{{- end -}}
+
+{{- define "soha.ingestConfigChecksum" -}}
+{{- include "soha.ingestConfig" . | sha256sum -}}
+{{- end -}}
+
+{{- define "soha.tlsStagingInitContainer" -}}
+{{- $name := .name -}}
+{{- $image := .image -}}
+{{- $pullPolicy := .pullPolicy -}}
+{{- $securityContext := .securityContext -}}
+{{- $destDir := .destDir -}}
+{{- $keys := .keys -}}
+{{- $sourceVolume := .sourceVolume -}}
+{{- $destVolume := .destVolume -}}
+- name: {{ $name }}
+  image: {{ $image | quote }}
+  imagePullPolicy: {{ $pullPolicy }}
+  securityContext:
+    {{- toYaml (mergeOverwrite (deepCopy $securityContext) (dict "readOnlyRootFilesystem" true)) | nindent 4 }}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  command: ["/bin/sh", "-ec"]
+  args:
+    - |
+      umask 077
+      mkdir -p {{ $destDir }}
+      chmod 0700 {{ $destDir }}
+      {{- if eq (len $keys) 1 }}
+      {{- $k := index $keys 0 }}
+      test -s /secret-source/{{ $k }}
+      cp /secret-source/{{ $k }} {{ $destDir }}/{{ $k }}
+      chmod 0600 {{ $destDir }}/{{ $k }}
+      {{- else }}
+      for key in {{ join " " $keys }}; do
+        test -s "/secret-source/$key"
+        cp "/secret-source/$key" "{{ $destDir }}/$key"
+        chmod 0600 "{{ $destDir }}/$key"
+      done
+      {{- end }}
+  volumeMounts:
+    - name: {{ $sourceVolume }}
+      mountPath: /secret-source
+      readOnly: true
+    - name: {{ $destVolume }}
+      mountPath: /private
 {{- end -}}
 
 {{- define "soha.appConfigChecksum" -}}
@@ -412,13 +583,20 @@ kubernetes:
 {{- $name := .name -}}
 {{- $value := trim (default "" .value) -}}
 {{- $existing := trim (default "" .existing) -}}
-{{- if $existing -}}
-{{- $existing -}}
+{{- $placeholders := list "soha-123456789012345678901234567890" "pgsql" "opensoha" -}}
+{{- $requireExplicit := default false .requireExplicit -}}
+{{- $selected := "" -}}
+{{- if and $existing (or (not (has $existing $placeholders)) (not $value) (has $value $placeholders)) -}}
+{{- $selected = $existing -}}
 {{- else if $value -}}
-{{- $value -}}
+{{- $selected = $value -}}
 {{- else -}}
 {{- fail (printf "%s is required" $name) -}}
 {{- end -}}
+{{- if and $requireExplicit (has $selected $placeholders) -}}
+{{- fail (printf "%s must not use a public placeholder default when config.security.requireExplicitSecrets=true" $name) -}}
+{{- end -}}
+{{- $selected -}}
 {{- end -}}
 
 {{- define "soha.dshName" -}}
@@ -440,7 +618,7 @@ kubernetes:
 {{- if $trimmed -}}{{ $trimmed }}{{- else -}}{{ include "soha.image" . }}{{- end -}}
 {{- else -}}
 {{- $repo := default .Values.image.repository (trim (default "" $img.repository)) -}}
-{{- $tag := default (default .Chart.AppVersion .Values.image.tag) (trim (default "" $img.tag)) -}}
+{{- $tag := default (default (printf "v%s" (trimPrefix "v" .Chart.AppVersion)) .Values.image.tag) (trim (default "" $img.tag)) -}}
 {{- if hasPrefix "sha256:" $tag -}}
 {{- printf "%s@%s" $repo $tag -}}
 {{- else -}}

@@ -12,6 +12,14 @@
 {{- end -}}
 {{- end -}}
 
+{{- define "soha-operator.managerRBACName" -}}
+{{- printf "%s-manager" (include "soha-operator.fullname" . | trunc 55 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "soha-operator.leaderElectionRBACName" -}}
+{{- printf "%s-leader-election" (include "soha-operator.fullname" . | trunc 47 | trimSuffix "-") -}}
+{{- end -}}
+
 {{- define "soha-operator.labels" -}}
 app.kubernetes.io/name: {{ include "soha-operator.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
